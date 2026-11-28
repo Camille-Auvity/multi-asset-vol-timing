@@ -20,7 +20,12 @@ import pandas as pd
 from mavt import data
 from mavt.backtest import run_backtest
 from mavt.report import build_report
-from mavt.returns import daily_log_returns, monthly_realized_variance, monthly_returns
+from mavt.returns import (
+    MONTHS_PER_YEAR,
+    daily_log_returns,
+    monthly_realized_variance,
+    monthly_returns,
+)
 from mavt.strategies import (
     equal_weight,
     risk_parity_weights,
@@ -47,11 +52,23 @@ def _today_month_start() -> str:
 
 
 def _target_var(monthly_rets: pd.DataFrame) -> pd.Series:
-    """Full-sample variance of each ticker's monthly returns over the entire downloaded
-    sample (Global Constraints: "target_var_i is the full-sample variance of asset i's
-    monthly log returns" -- the project's settled convention for `vol_timed_weights`)."""
+    """Annualized full-sample variance of each ticker's monthly *simple* returns (as produced
+    by `monthly_returns`) over the entire downloaded sample: ``var(ddof=1) * 12``.
+
+    The `* 12` puts `target_var` in the same annualized-variance units as
+    `monthly_realized_variance` (sum of squared daily log returns, also `* 12`), so the
+    `target_var / realized_var.shift(1)` ratio inside `vol_timed_weights` is unit-free and
+    averages ~1 when realized vol tracks its long-run level. Without it every sleeve runs at
+    ~1/12 of its intended exposure.
+
+    Using the full sample is the Moreira-Muir convention for the scale constant (a mild,
+    accepted look-ahead on that one constant only; disclosed in the report and README).
+    """
     return pd.Series(
-        {ticker: np.var(monthly_rets[ticker].dropna(), ddof=1) for ticker in monthly_rets.columns}
+        {
+            ticker: np.var(monthly_rets[ticker].dropna(), ddof=1) * MONTHS_PER_YEAR
+            for ticker in monthly_rets.columns
+        }
     )
 
 

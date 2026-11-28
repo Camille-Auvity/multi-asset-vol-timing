@@ -36,6 +36,34 @@ def _fake_fetch_riskfree(start, end, cache_dir, fetch_fn=None):
     return pd.Series(0.001, index=idx, name="rf")
 
 
+def test_target_var_is_in_the_same_annualized_units_as_realized_var():
+    # Constant-vol i.i.d. daily returns: realized variance tracks target variance every month,
+    # so each sleeve's target/realized ratio is ~1 and total vol-timed exposure must average
+    # ~1 (three sleeves at base 1/3). A unit mismatch (un-annualized target vs. *12
+    # realized) would instead put exposure at ~1/12.
+    from mavt.returns import daily_log_returns, monthly_realized_variance, monthly_returns
+    from mavt.vol_timing import vol_timed_weights
+    from scripts.run_backtest import _target_var
+
+    idx = pd.date_range("2005-01-01", "2019-12-31", freq="B")
+    rng = np.random.default_rng(0)
+    daily_vols = {"SPY": 0.011, "AGG": 0.003, "GLD": 0.012}
+    prices = pd.DataFrame(
+        {t: 100.0 * np.exp(np.cumsum(rng.normal(0.0, v, len(idx)))) for t, v in daily_vols.items()},
+        index=idx,
+    )
+    daily = daily_log_returns(prices)
+    realized_var = monthly_realized_variance(daily)
+    target_var = _target_var(monthly_returns(daily))
+
+    # Same units: the long-run level of realized variance matches target variance.
+    ratio = realized_var.mean() / target_var
+    assert ((ratio > 0.8) & (ratio < 1.25)).all(), ratio
+
+    exposure = vol_timed_weights(realized_var, target_var).sum(axis=1)
+    assert 0.85 < exposure.mean() <= 1.0 + 1e-9, exposure.mean()
+
+
 def test_main_produces_a_report_file_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(run_backtest_script.data, "fetch_prices", _fake_fetch_prices)
     monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _fake_fetch_riskfree)
