@@ -11,7 +11,7 @@ from mavt.stats import annualized_sharpe
 
 
 def test_report_contains_required_sections_and_never_says_bare_beats():
-    idx = pd.date_range("2008-01-31", periods=24, freq="M")
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
     rng = np.random.default_rng(3)
 
     def fake_bt(mu):
@@ -27,7 +27,7 @@ def test_report_contains_required_sections_and_never_says_bare_beats():
 
 
 def test_report_never_contains_bare_beats_or_loses_language():
-    idx = pd.date_range("2008-01-31", periods=24, freq="M")
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
     rng = np.random.default_rng(11)
 
     def fake_bt(mu):
@@ -67,7 +67,7 @@ def test_report_fires_all_three_labels_in_the_actual_report_text():
     # Construct three non-SPX strategies against a common SPX series, each engineered to
     # land in one of the three label buckets (large n for genuine statistical power so the
     # "better"/"worse" cases are not noise-driven flukes).
-    idx = pd.date_range("2000-01-31", periods=150, freq="M")
+    idx = pd.date_range("2000-01-31", periods=150, freq="ME")
     rng = np.random.default_rng(42)
 
     spx = pd.Series(rng.normal(0.004, 0.03, 150), index=idx)
@@ -127,9 +127,9 @@ def test_jkm_label_is_computed_per_subperiod_not_repeated_from_full_period():
     # not legitimately show three different labels.
     rng = np.random.default_rng(21)
 
-    idx_a = pd.date_range("2008-01-31", periods=24, freq="M")  # GFC window
-    idx_b = pd.date_range("2010-01-31", periods=120, freq="M")  # calm-bull window
-    idx_c = pd.date_range("2020-01-31", periods=48, freq="M")  # COVID+ window
+    idx_a = pd.date_range("2008-01-31", periods=24, freq="ME")  # GFC window
+    idx_b = pd.date_range("2010-01-31", periods=120, freq="ME")  # calm-bull window
+    idx_c = pd.date_range("2020-01-31", periods=48, freq="ME")  # COVID+ window
 
     spx_a = pd.Series(rng.normal(0.004, 0.02, 24), index=idx_a)
     regime_a = pd.Series(rng.normal(0.004 + 0.03, 0.02, 24), index=idx_a)  # better
@@ -177,8 +177,8 @@ def test_jkm_subperiod_section_flags_insufficient_data_instead_of_a_spurious_ver
     # sub-period slice for "Late" is empty. The JKM comparison for that sub-period must say
     # so explicitly, not silently report "not statistically distinguishable from SPX" as if
     # a real (if null) comparison had been run.
-    idx_full = pd.date_range("2008-01-31", periods=180, freq="M")
-    idx_late = pd.date_range("2015-01-31", periods=96, freq="M")  # starts well after GFC
+    idx_full = pd.date_range("2008-01-31", periods=180, freq="ME")
+    idx_late = pd.date_range("2015-01-31", periods=96, freq="ME")  # starts well after GFC
     rng = np.random.default_rng(31)
 
     spx_net = pd.Series(rng.normal(0.006, 0.03, 180), index=idx_full)
@@ -203,7 +203,7 @@ def test_jkm_subperiod_section_flags_insufficient_data_instead_of_a_spurious_ver
 
 
 def test_dsr_inputs_use_best_sharpe_strategy_and_correct_n_trials_skew_kurtosis():
-    idx = pd.date_range("2000-01-31", periods=48, freq="M")
+    idx = pd.date_range("2000-01-31", periods=48, freq="ME")
     rng = np.random.default_rng(7)
 
     def as_df(net):
@@ -242,7 +242,7 @@ def test_dsr_inputs_use_best_sharpe_strategy_and_correct_n_trials_skew_kurtosis(
 
 def test_report_includes_full_period_and_three_subperiod_tables():
     # Long enough history to span all three fixed sub-periods plus the full-period table.
-    idx = pd.date_range("2008-01-31", periods=180, freq="M")  # 2008-01 .. 2022-12
+    idx = pd.date_range("2008-01-31", periods=180, freq="ME")  # 2008-01 .. 2022-12
     rng = np.random.default_rng(5)
 
     def fake_bt(mu):
@@ -263,7 +263,7 @@ def test_report_includes_full_period_and_three_subperiod_tables():
 def test_report_does_not_crash_and_labels_insufficient_data_for_unreached_subperiod():
     # Only 24 months starting 2008-01: the 2010-19 and 2020-latest sub-periods have zero
     # observations in this slice. Must not crash, and must not render a misleading "nan%".
-    idx = pd.date_range("2008-01-31", periods=24, freq="M")
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
     rng = np.random.default_rng(13)
 
     def fake_bt(mu):
@@ -278,7 +278,7 @@ def test_report_does_not_crash_and_labels_insufficient_data_for_unreached_subper
 
 
 def test_cvar_is_labelled_and_signed_in_report_table():
-    idx = pd.date_range("2008-01-31", periods=24, freq="M")
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
     rng = np.random.default_rng(9)
 
     def fake_bt(mu):
