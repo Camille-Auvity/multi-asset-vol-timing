@@ -1,0 +1,63 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from mavt.strategies import (
+    equal_weight,
+    risk_parity_weights,
+    shrinkage_gmv_weights,
+    sixty_forty,
+)
+
+
+def test_equal_weight_sums_to_one():
+    w = equal_weight(["SPY", "AGG", "GLD"])
+    assert w.sum() == pytest.approx(1.0)
+    assert set(w.index) == {"SPY", "AGG", "GLD"}
+
+
+def test_sixty_forty_has_no_gold():
+    w = sixty_forty()
+    assert w["SPY"] == pytest.approx(0.6) and w["AGG"] == pytest.approx(0.4)
+    assert "GLD" not in w.index
+
+
+def test_risk_parity_weights_equalize_risk_contribution_on_diagonal_covariance():
+    # independent assets with vols 0.1, 0.2, 0.4 -> ERC weights proportional to 1/vol
+    rng = np.random.default_rng(0)
+    idx = pd.date_range("2000-01-31", periods=40, freq="ME")
+    rets = pd.DataFrame(
+        {
+            "A": rng.normal(0, 0.10 / np.sqrt(12), 40),
+            "B": rng.normal(0, 0.20 / np.sqrt(12), 40),
+            "C": rng.normal(0, 0.40 / np.sqrt(12), 40),
+        },
+        index=idx,
+    )
+    w = risk_parity_weights(rets, window=36)
+    last = w.iloc[-1]
+    ratio_ab = last["A"] / last["B"]
+    assert ratio_ab == pytest.approx(2.0, rel=0.35)  # 1/0.1 vs 1/0.2, loose tolerance (estimated cov)
+    assert last.sum() == pytest.approx(1.0, rel=1e-6)
+    assert (last >= -1e-9).all()
+
+
+def test_shrinkage_gmv_weights_are_long_only_and_sum_to_one():
+    rng = np.random.default_rng(1)
+    idx = pd.date_range("2000-01-31", periods=40, freq="ME")
+    rets = pd.DataFrame(rng.normal(0, 0.03, (40, 3)), columns=["A", "B", "C"], index=idx)
+    w = shrinkage_gmv_weights(rets, window=36)
+    assert w.iloc[-1].sum() == pytest.approx(1.0, rel=1e-6)
+    assert (w.iloc[-1] >= -1e-9).all()
+
+
+def test_rolling_strategies_exclude_the_warmup_period_instead_of_emitting_nan():
+    rng = np.random.default_rng(4)
+    idx = pd.date_range("2000-01-31", periods=40, freq="ME")
+    rets = pd.DataFrame(rng.normal(0, 0.03, (40, 3)), columns=["A", "B", "C"], index=idx)
+    rp = risk_parity_weights(rets, window=36)
+    gmv = shrinkage_gmv_weights(rets, window=36)
+    # only 40 - 36 = 4 months have a full trailing window
+    assert len(rp) == 4 and len(gmv) == 4
+    assert not rp.isna().any().any() and not gmv.isna().any().any()
+    assert rp.index[0] == idx[36]
