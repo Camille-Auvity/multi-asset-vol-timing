@@ -54,6 +54,11 @@ ASSET_COST_BPS = pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0})
 # optimizer, so this stands in for the cost penalty applied to the two optimized baselines.
 NO_TRADE_BAND = 0.02
 
+# Holding period (months) over which the turnover penalty of RiskParity / ShrinkageGMV
+# amortizes each trade's one-off cost, i.e. the penalty uses ASSET_COST_BPS / 12. Only the
+# optimizer's trade decision sees this; run_backtest charges the full ASSET_COST_BPS.
+PENALTY_HOLDING_MONTHS = 12.0
+
 
 def _today_month_start() -> str:
     """The first day of the current calendar month, used as the fetch end date so the
@@ -137,12 +142,19 @@ def run_pipeline(
         "1/N": equal_weight(UNIVERSE),
         "60/40": sixty_forty(),
         # Turnover-penalized (course ch. 3.8, method 2): each month's optimization pays
-        # ASSET_COST_BPS on its move away from the strategy's own previous-month weights.
+        # ASSET_COST_BPS / PENALTY_HOLDING_MONTHS on its move away from the strategy's own
+        # previous-month weights.
         "RiskParity": risk_parity_weights(
-            monthly_rets, window=WARMUP_WINDOW, cost_bps=ASSET_COST_BPS
+            monthly_rets,
+            window=WARMUP_WINDOW,
+            cost_bps=ASSET_COST_BPS,
+            holding_period_months=PENALTY_HOLDING_MONTHS,
         ),
         "ShrinkageGMV": shrinkage_gmv_weights(
-            monthly_rets, window=WARMUP_WINDOW, cost_bps=ASSET_COST_BPS
+            monthly_rets,
+            window=WARMUP_WINDOW,
+            cost_bps=ASSET_COST_BPS,
+            holding_period_months=PENALTY_HOLDING_MONTHS,
         ),
         "VolTimed": vol_timed_weights(realized_var, target_var, no_trade_band=NO_TRADE_BAND),
     }
@@ -173,6 +185,7 @@ def main(
         cost_bps=ASSET_COST_BPS,
         turnover_penalty=True,
         no_trade_band=NO_TRADE_BAND,
+        penalty_holding_months=PENALTY_HOLDING_MONTHS,
         warmup_months=WARMUP_WINDOW,
         target_var_min_months=TARGET_VAR_MIN_MONTHS,
     )

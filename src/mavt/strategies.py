@@ -146,6 +146,28 @@ def _cost_rates(cost_bps: pd.Series, tickers: pd.Index, caller: str) -> np.ndarr
     return rates.to_numpy(dtype=float) / 10000.0
 
 
+# A rebalanced position is assumed to be held for about a year, so a trade's one-off cost is
+# weighed against ~12 months of risk improvement, not just the current month's.
+DEFAULT_HOLDING_PERIOD_MONTHS = 12.0
+
+
+def _amortized_cost_rates(
+    cost_bps: pd.Series, tickers: pd.Index, holding_period_months: float, caller: str
+) -> np.ndarray:
+    """Per-ticker penalty rate ``TC_i / holding_period_months`` (decimal).
+
+    The myopic method-2 objective compares a one-off cost with *one month* of benefit
+    (variance reduction), while a rebalanced position's benefit lasts for as long as it is
+    held. Without amortization the penalty overweights costs by roughly the holding horizon
+    and the weights freeze (no trade in ~80-90% of real months). Dividing the one-way cost by
+    an assumed holding period puts cost and benefit on the same per-month footing. This is a
+    modelling device inside the optimizer only: `run_backtest` still charges the full rate.
+    """
+    if not holding_period_months > 0:
+        raise ValueError(f"{caller}: holding_period_months must be > 0.")
+    return _cost_rates(cost_bps, tickers, caller) / holding_period_months
+
+
 def _split_start(w: np.ndarray, w_prev: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     diff = w - w_prev
     return np.clip(diff, 0.0, None), np.clip(-diff, 0.0, None)
@@ -316,7 +338,10 @@ def _require_complete_window(trailing: pd.DataFrame, caller: str, month: pd.Time
 
 
 def risk_parity_weights(
-    monthly_rets: pd.DataFrame, window: int = 36, cost_bps: pd.Series | None = None
+    monthly_rets: pd.DataFrame,
+    window: int = 36,
+    cost_bps: pd.Series | None = None,
+    holding_period_months: float = DEFAULT_HOLDING_PERIOD_MONTHS,
 ) -> pd.DataFrame:
     """Rolling equal-risk-contribution (long-only, sum-to-one) weights.
 
@@ -330,10 +355,17 @@ def risk_parity_weights(
     this strategy's own previous-month weight, so strictly backward-looking) to the ERC
     log-barrier objective -- see `_solve_erc_weights_penalized`. The first month has no
     previous weight and is solved unpenalized. `None` (default) gives pure ERC every month.
+
+    `holding_period_months`: the penalty uses ``TC_i / holding_period_months`` (see
+    `_amortized_cost_rates`); it only shapes the trade decision, it is not what is charged.
     """
     tickers = monthly_rets.columns
     n = len(tickers)
-    tc = None if cost_bps is None else _cost_rates(cost_bps, tickers, "risk_parity_weights")
+    tc = (
+        None
+        if cost_bps is None
+        else _amortized_cost_rates(cost_bps, tickers, holding_period_months, "risk_parity_weights")
+    )
     rows = {}
     w_prev = None
     for i in range(window, len(monthly_rets)):
@@ -352,7 +384,10 @@ def risk_parity_weights(
 
 
 def shrinkage_gmv_weights(
-    monthly_rets: pd.DataFrame, window: int = 36, cost_bps: pd.Series | None = None
+    monthly_rets: pd.DataFrame,
+    window: int = 36,
+    cost_bps: pd.Series | None = None,
+    holding_period_months: float = DEFAULT_HOLDING_PERIOD_MONTHS,
 ) -> pd.DataFrame:
     """Rolling long-only global-minimum-variance weights from a Ledoit-Wolf shrunk covariance.
 
@@ -366,10 +401,17 @@ def shrinkage_gmv_weights(
     w_prev = this strategy's own previous-month weight, so strictly backward-looking) -- see
     `_solve_gmv_weights_penalized`. The first month has no previous weight and is solved
     unpenalized. `None` (default) gives pure GMV every month.
+
+    `holding_period_months`: the penalty uses ``TC_i / holding_period_months`` (see
+    `_amortized_cost_rates`); it only shapes the trade decision, it is not what is charged.
     """
     tickers = monthly_rets.columns
     n = len(tickers)
-    tc = None if cost_bps is None else _cost_rates(cost_bps, tickers, "shrinkage_gmv_weights")
+    tc = (
+        None
+        if cost_bps is None
+        else _amortized_cost_rates(cost_bps, tickers, holding_period_months, "shrinkage_gmv_weights")
+    )
     rows = {}
     w_prev = None
     for i in range(window, len(monthly_rets)):

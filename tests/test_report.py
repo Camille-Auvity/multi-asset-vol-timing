@@ -408,6 +408,7 @@ def test_methodology_discloses_the_turnover_penalty_only_when_active():
     on = _section_after(build_report(backtests, rf, turnover_penalty=True), "## Methodology & limitations")
     off = _section_after(build_report(backtests, rf), "## Methodology & limitations")
     assert "Turnover penalty" in on and "method 2" in on and "|w_i - w_prev,i|" in on
+    assert "12-month holding period" in on and "full one-way rate is what is charged" in on
     assert "Turnover penalty" not in off
 
 

@@ -263,7 +263,11 @@ def test_rolling_penalty_cuts_turnover_and_leaves_the_first_month_unpenalized(fn
     np.testing.assert_allclose(pen.iloc[0].values, free.iloc[0].values, atol=1e-10)
     turnover_free = free.diff().abs().sum(axis=1).iloc[1:].sum()
     turnover_pen = pen.diff().abs().sum(axis=1).iloc[1:].sum()
-    assert turnover_pen < 0.5 * turnover_free
+    # Default 12-month amortization: a real cut in turnover, not a frozen portfolio.
+    assert turnover_pen < 0.8 * turnover_free
+    assert turnover_pen > 0.2 * turnover_free
+    months_traded = (pen.diff().abs().sum(axis=1).iloc[1:] > 1e-6).sum()
+    assert months_traded > 0.5 * (len(pen) - 1)
     np.testing.assert_allclose(pen.sum(axis=1), 1.0, atol=1e-9)
     assert (pen >= -1e-12).all().all()
 
@@ -311,3 +315,51 @@ def test_penalty_requires_a_cost_rate_for_every_ticker(fn):
     rets = _regime_shift_returns(n=40)
     with pytest.raises(ValueError, match=r"no cost rate for \['GLD'\]"):
         fn(rets, window=36, cost_bps=pd.Series({"SPY": 2.0, "AGG": 3.0}))
+
+
+@pytest.mark.parametrize("fn", [risk_parity_weights, shrinkage_gmv_weights])
+def test_longer_amortization_means_a_weaker_penalty_and_more_turnover(fn):
+    rets = _regime_shift_returns()
+    rates = pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0})
+
+    def turnover(w):
+        return w.diff().abs().sum(axis=1).iloc[1:].sum()
+
+    unamortized = turnover(fn(rets, window=36, cost_bps=rates, holding_period_months=1.0))
+    amortized = turnover(fn(rets, window=36, cost_bps=rates))  # default: 12 months
+    free = turnover(fn(rets, window=36))
+    assert unamortized < amortized < free
+
+
+@pytest.mark.parametrize(
+    "fn, solver_name",
+    [
+        (risk_parity_weights, "_solve_erc_weights_penalized"),
+        (shrinkage_gmv_weights, "_solve_gmv_weights_penalized"),
+    ],
+)
+def test_penalty_rate_is_the_one_way_cost_divided_by_the_holding_period(fn, solver_name, monkeypatch):
+    import mavt.strategies as strategies
+
+    seen = []
+    real = getattr(strategies, solver_name)
+
+    def spy(cov, n, month, w_prev, tc):
+        seen.append(tc.copy())
+        return real(cov, n, month, w_prev, tc)
+
+    monkeypatch.setattr(strategies, solver_name, spy)
+    rets = _regime_shift_returns(n=40)
+    rates = pd.Series({"GLD": 5.0, "SPY": 2.0, "AGG": 3.0})  # order must not matter
+    assert strategies.DEFAULT_HOLDING_PERIOD_MONTHS == 12.0
+    fn(rets, window=36, cost_bps=rates)
+    fn(rets, window=36, cost_bps=rates, holding_period_months=6.0)
+    np.testing.assert_allclose(seen[0], np.array([2.0, 3.0, 5.0]) / 1e4 / 12.0, rtol=0, atol=1e-18)
+    np.testing.assert_allclose(seen[-1], np.array([2.0, 3.0, 5.0]) / 1e4 / 6.0, rtol=0, atol=1e-18)
+
+
+@pytest.mark.parametrize("fn", [risk_parity_weights, shrinkage_gmv_weights])
+def test_holding_period_must_be_positive(fn):
+    rets = _regime_shift_returns(n=40)
+    with pytest.raises(ValueError, match="holding_period_months"):
+        fn(rets, window=36, cost_bps=pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0}), holding_period_months=0.0)

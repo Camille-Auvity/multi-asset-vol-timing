@@ -264,3 +264,51 @@ def test_realistic_jkm_labels_agree_in_sign_with_the_sharpe_table(realistic_pipe
                 assert diff < 0, (name, sharpes[name], spx, label)
             if abs(diff) > 0.005 and z != 0.0:
                 assert np.sign(z) == np.sign(diff), (name, z, diff)
+
+
+def test_realistic_no_trade_band_guard_fires_and_never_flickers(realistic_pipeline):
+    # On this realistic path the per-ticker band alone would push exposure past 100% in
+    # several months, so the exposure guard must actually fire here (not only in a toy case).
+    from mavt.returns import daily_log_returns, monthly_realized_variance, monthly_returns
+    from mavt.vol_timing import vol_timed_weights
+
+    weights, *_ = realistic_pipeline
+    band = run_backtest_script.NO_TRADE_BAND
+    held = weights["VolTimed"]
+    daily = daily_log_returns(_realistic_fetch_prices(run_backtest_script.UNIVERSE, None, None, None))
+    raw = vol_timed_weights(
+        monthly_realized_variance(daily), run_backtest_script._target_var(monthly_returns(daily))
+    )
+    assert raw.index.equals(held.index)
+    raw_v, held_v = raw.to_numpy(), held.to_numpy()
+
+    # (a) The guard fires (a naive band row would exceed 100%) and the invariant holds.
+    naive_breaches = 0
+    for t in range(1, len(raw_v)):
+        keep = np.abs(raw_v[t] - held_v[t - 1]) < band
+        naive_breaches += np.where(keep, held_v[t - 1], raw_v[t]).sum() > 1.0 + 1e-12
+    assert naive_breaches > 0
+    assert held.sum(axis=1).max() <= 1.0 + 1e-12
+
+    # (b) No flicker from the guard alone. A trade smaller than the band can only come from
+    # the guard, which only ever moves a sleeve *down* to its target. So every sub-band move
+    # is a decrease, and any move back up afterwards is a genuine band crossing (>= band).
+    moves = np.diff(held_v, axis=0)
+    sub_band = (np.abs(moves) > 1e-15) & (np.abs(moves) < band)
+    assert sub_band.any()
+    assert (moves[sub_band] < 0).all()
+    ups = moves > 1e-15
+    assert (moves[ups] >= band - 1e-12).all()
+
+
+def test_turnover_penalty_amortization_does_not_change_the_cost_actually_charged(realistic_pipeline):
+    # The penalty uses ASSET_COST_BPS / PENALTY_HOLDING_MONTHS inside the optimizer only;
+    # run_backtest must still charge the full per-asset one-way rate on realized turnover.
+    weights, backtests, *_ = realistic_pipeline
+    assert run_backtest_script.PENALTY_HOLDING_MONTHS == 12.0
+    for name in ("RiskParity", "ShrinkageGMV", "VolTimed"):
+        w = weights[name]
+        per_ticker = (w - w.shift(1).fillna(0.0)).abs()
+        expected = (per_ticker * run_backtest_script.ASSET_COST_BPS / 1e4).sum(axis=1)
+        bt = backtests[name]
+        np.testing.assert_allclose(bt["cost"].to_numpy(), expected.loc[bt.index].to_numpy(), atol=1e-15)

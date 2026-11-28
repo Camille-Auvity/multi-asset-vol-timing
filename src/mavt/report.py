@@ -233,22 +233,28 @@ def _costs_line(cost_bps: float | pd.Series) -> str:
     )
 
 
-def _turnover_control_lines(turnover_penalty: bool, no_trade_band: float | None) -> str:
+def _turnover_control_lines(
+    turnover_penalty: bool, no_trade_band: float | None, penalty_holding_months: float = 12.0
+) -> str:
     lines = ""
     if turnover_penalty:
         lines += (
             "- **Turnover penalty (RiskParity, ShrinkageGMV):** a transaction-cost-aware "
             "penalty, method 2 of the three in the course's treatment of costs in "
             "optimization (Uppal, QPM ch. 3.8): each month's objective adds "
-            "`sum_i TC_i * |w_i - w_prev,i|`, with TC_i the asset's one-way cost (decimal) "
-            "and w_prev the strategy's own previous-month weights, so a trade is made only "
-            "when the risk improvement pays for its cost. GMV solves "
-            "`min w'Sw + sum_i TC_i |w_i - w_prev,i|`; RiskParity adds the same term to the "
-            "ERC log-barrier objective, expressed in monthly-variance units, so its weights "
-            "trade exact risk-contribution equality against turnover. The first month of "
-            "each strategy is solved unpenalized. The penalty is myopic (one month of "
-            "benefit against a one-off cost), which the course flags as theoretically "
-            "incorrect but practical.\n"
+            "`sum_i TC_i * |w_i - w_prev,i|`, with w_prev the strategy's own previous-month "
+            "weights, so a trade is made only when the risk improvement pays for its cost. "
+            f"TC_i is the asset's one-way cost amortized over an assumed {penalty_holding_months:g}"
+            f"-month holding period (cost / {penalty_holding_months:g}, as a decimal): the "
+            "objective weighs one month of risk improvement, while a rebalanced position is "
+            "held for many months, so the unamortized cost would overweight trading costs and "
+            "freeze the weights. This only shapes the trade decision; the full one-way rate "
+            "is what is charged. GMV solves `min w'Sw + sum_i TC_i |w_i - w_prev,i|`; "
+            "RiskParity adds the same term to the ERC log-barrier objective, expressed in "
+            "monthly-variance units, so its weights trade exact risk-contribution equality "
+            "against turnover. The first month of each strategy is solved unpenalized. The "
+            "penalty remains myopic, which the course flags as theoretically incorrect but "
+            "practical.\n"
         )
     if no_trade_band:
         lines += (
@@ -270,6 +276,7 @@ def _methodology_section(
     target_var_min_months: int,
     turnover_penalty: bool = False,
     no_trade_band: float | None = None,
+    penalty_holding_months: float = 12.0,
 ) -> str:
     """Short, fixed disclosure of the conventions every number below depends on."""
     return (
@@ -290,7 +297,7 @@ def _methodology_section(
         f"{target_var_min_months} past months before it is valid, a {target_var_min_months}"
         "-month warm-up that ends well before the reported track record starts.\n"
         + _costs_line(cost_bps)
-        + _turnover_control_lines(turnover_penalty, no_trade_band)
+        + _turnover_control_lines(turnover_penalty, no_trade_band, penalty_holding_months)
         + f"- **Warm-up:** risk parity and shrinkage-GMV need a {warmup_months}-month trailing "
         "covariance, so the reported track record starts only after that warm-up, on the "
         "same dates for every strategy.\n"
@@ -313,6 +320,7 @@ def build_report(
     cost_bps: float | pd.Series = 5.0,
     turnover_penalty: bool = False,
     no_trade_band: float | None = None,
+    penalty_holding_months: float = 12.0,
     warmup_months: int = 36,
     target_var_min_months: int = 24,
 ) -> str:
@@ -344,6 +352,7 @@ def build_report(
             tuple(universe), cost_bps, warmup_months, target_var_min_months,
             turnover_penalty=turnover_penalty,
             no_trade_band=no_trade_band,
+            penalty_holding_months=penalty_holding_months,
         )
     )
 
