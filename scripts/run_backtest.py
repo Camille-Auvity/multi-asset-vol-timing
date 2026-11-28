@@ -18,7 +18,14 @@ import pandas as pd
 
 from mavt import data
 from mavt.backtest import run_backtest
-from mavt.report import build_report
+from mavt.plots import (
+    plot_drawdowns,
+    plot_equity_curves,
+    plot_risk_parity_exposure,
+    plot_sharpe_by_period,
+    plot_voltimed_exposure,
+)
+from mavt.report import SUB_PERIODS, build_report
 from mavt.returns import (
     MONTHS_PER_YEAR,
     daily_log_returns,
@@ -32,6 +39,10 @@ from mavt.strategies import (
     sixty_forty,
 )
 from mavt.vol_timing import vol_timed_weights
+
+# Where the pipeline writes output charts, relative to the current working directory (same
+# convention as the default `results/report.md` path).
+PLOTS_DIR = Path("results/plots")
 
 # Universe (MVP, Global Constraints): equity = SPY, bonds = AGG, gold = GLD.
 UNIVERSE = ["SPY", "AGG", "GLD"]
@@ -167,16 +178,53 @@ def run_pipeline(
     return weight_sources, backtests, rf
 
 
+def generate_plots(
+    weight_sources: dict[str, pd.DataFrame | pd.Series],
+    backtests: dict[str, pd.DataFrame],
+    rf: pd.Series,
+    eval_start: str,
+    plots_dir: Path = PLOTS_DIR,
+) -> dict[str, Path]:
+    """Render every output chart (Charts 1-5) to `plots_dir` and return their paths, keyed by
+    the same basenames `build_report` links to (`plots/<name>.png`).
+
+    `backtests` is the same `{name: run_backtest-output}` dict `build_report` consumes
+    (already sliced to `eval_start`). The exposure charts (VolTimed, RiskParity) need the raw
+    weights DataFrames instead, from `weight_sources` (`run_pipeline`'s first return value),
+    sliced to `eval_start` the same way `backtests` is -- `weight_sources` itself covers each
+    strategy's *full* history (warm-up included), which is not what should be plotted.
+    """
+    plots_dir = Path(plots_dir)
+    paths = {
+        "equity_curves": plot_equity_curves(backtests, plots_dir / "equity_curves.png"),
+        "drawdowns": plot_drawdowns(backtests, plots_dir / "drawdowns.png"),
+        "voltimed_exposure": plot_voltimed_exposure(
+            weight_sources["VolTimed"].loc[eval_start:], plots_dir / "voltimed_exposure.png"
+        ),
+        "sharpe_by_period": plot_sharpe_by_period(
+            backtests, rf, SUB_PERIODS, plots_dir / "sharpe_by_period.png"
+        ),
+    }
+    if "RiskParity" in weight_sources:
+        paths["risk_parity_exposure"] = plot_risk_parity_exposure(
+            weight_sources["RiskParity"].loc[eval_start:], plots_dir / "risk_parity_exposure.png"
+        )
+    return paths
+
+
 def main(
     data_start: str = "2004-11-18",
     eval_start: str = "2008-01-01",
     cache_dir: Path = Path("data/cache"),
     out_path: Path = Path("results/report.md"),
+    plots_dir: Path = PLOTS_DIR,
 ) -> Path:
-    """Run all six strategies end-to-end (`run_pipeline`) and write the markdown report to
-    `out_path`."""
+    """Run all six strategies end-to-end (`run_pipeline`), render the output charts, and
+    write the markdown report (which links to them) to `out_path`."""
     out_path = Path(out_path)
-    _, backtests, rf = run_pipeline(data_start, eval_start, cache_dir)
+    weight_sources, backtests, rf = run_pipeline(data_start, eval_start, cache_dir)
+
+    generate_plots(weight_sources, backtests, rf, eval_start, plots_dir)
 
     report_text = build_report(
         backtests,

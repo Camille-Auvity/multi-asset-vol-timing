@@ -356,6 +356,15 @@ def build_report(
         )
     )
 
+    sections.append("## Charts\n")
+    sections.append(
+        "![Cumulative growth of $1](plots/equity_curves.png)\n\n"
+        "![Drawdowns](plots/drawdowns.png)\n\n"
+        "![VolTimed exposure over time](plots/voltimed_exposure.png)\n\n"
+        "![RiskParity exposure over time](plots/risk_parity_exposure.png)\n\n"
+        "![Annualized Sharpe ratio by sub-period](plots/sharpe_by_period.png)\n"
+    )
+
     sections.append("## Full-period performance\n")
     sections.append(_stats_table(backtests, rf))
 

@@ -128,12 +128,25 @@ def test_main_produces_a_report_file_end_to_end(tmp_path, monkeypatch):
         eval_start="2003-06-01",
         cache_dir=tmp_path / "cache",
         out_path=tmp_path / "report.md",
+        plots_dir=tmp_path / "plots",
     )
 
     assert out.exists()
     text = out.read_text()
     for name in ("SPX", "1/N", "60/40", "RiskParity", "ShrinkageGMV", "VolTimed"):
         assert name in text
+
+    for chart in (
+        "equity_curves.png",
+        "drawdowns.png",
+        "voltimed_exposure.png",
+        "risk_parity_exposure.png",
+        "sharpe_by_period.png",
+    ):
+        chart_path = tmp_path / "plots" / chart
+        assert chart_path.exists(), f"{chart} was not generated"
+        assert chart_path.stat().st_size > 1024, f"{chart} looks blank/broken"
+        assert f"plots/{chart}" in text, f"report.md does not link to {chart}"
 
 
 def test_main_fails_loudly_on_a_price_gap_instead_of_booking_a_silent_zero(tmp_path, monkeypatch):
@@ -195,7 +208,7 @@ def realistic_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _realistic_fetch_riskfree)
     kwargs = dict(data_start=_REALISTIC_START, eval_start="2008-01-01", cache_dir=tmp_path / "cache")
     weights, backtests, rf = run_backtest_script.run_pipeline(**kwargs)
-    out = main(**kwargs, out_path=tmp_path / "report.md")
+    out = main(**kwargs, out_path=tmp_path / "report.md", plots_dir=tmp_path / "plots")
     return weights, backtests, rf, out.read_text()
 
 
