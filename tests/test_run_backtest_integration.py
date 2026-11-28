@@ -105,6 +105,20 @@ def test_target_var_at_month_t_ignores_month_t_and_later_returns():
     assert alt["A"].iloc[t + 1] != pytest.approx(base["A"].iloc[t + 1])
 
 
+def test_monthly_riskfree_uses_the_rate_known_at_the_start_of_each_month():
+    from scripts.run_backtest import _monthly_riskfree
+
+    idx = pd.to_datetime(["2020-01-15", "2020-01-31", "2020-02-14", "2020-02-28", "2020-03-31"])
+    raw = pd.Series([0.001, 0.002, 0.003, 0.004, 0.005], index=idx, name="rf")
+    rf = _monthly_riskfree(raw)
+    # Jan has no prior-month rate, so it is dropped (not left as NaN); Feb earns Jan's
+    # month-end rate, Mar earns Feb's month-end rate.
+    assert list(rf.index) == list(pd.to_datetime(["2020-02-29", "2020-03-31"]))
+    assert rf.iloc[0] == pytest.approx(0.002)
+    assert rf.iloc[1] == pytest.approx(0.004)
+    assert not rf.isna().any()
+
+
 def test_main_produces_a_report_file_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(run_backtest_script.data, "fetch_prices", _fake_fetch_prices)
     monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _fake_fetch_riskfree)

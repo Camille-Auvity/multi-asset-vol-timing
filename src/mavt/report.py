@@ -211,7 +211,9 @@ def _methodology_section(
     """Short, fixed disclosure of the conventions every number below depends on."""
     return (
         f"- **Universe:** {', '.join(universe)} (US equity / US aggregate bonds / gold ETFs), "
-        "monthly rebalancing; cash earns the 13-week T-bill rate (`^IRX`). SPX = 100% SPY.\n"
+        "monthly rebalancing; cash earns the 13-week T-bill rate (`^IRX`), using each "
+        "month's rate as observed at the end of the prior month (the rate known when the "
+        "month starts, not its own month-end yield). SPX = 100% SPY.\n"
         "- **No leverage, no shorting:** every strategy is long-only with total invested "
         "exposure capped at 100%; any uninvested residual (VolTimed only) sits in cash at "
         "the risk-free rate.\n"

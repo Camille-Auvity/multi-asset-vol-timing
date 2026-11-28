@@ -79,6 +79,21 @@ def _target_var(monthly_rets: pd.DataFrame) -> pd.DataFrame:
     return expanding_var.shift(1)
 
 
+def _monthly_riskfree(rf_raw: pd.Series) -> pd.Series:
+    """Month-end-indexed cash return for each month, using the rate known at its *start*.
+
+    `fetch_riskfree` returns a (daily-observed) monthly-decimal rate that it never resamples.
+    Taking each month's last observation gives the yield observed at the *end* of month `t`;
+    a cash investor only locks in the rate available at the start of month `t`, i.e. the
+    yield observed at the end of month ``t-1``, hence the ``.shift(1)``. The shift leaves the
+    first month with no prior-month rate; that single leading row is dropped (rather than
+    left as NaN) so it simply falls outside every strategy's aligned window -- the same way
+    other warm-up months are excluded -- instead of tripping `run_backtest`'s NaN check.
+    Any *interior* missing month is kept as NaN so that check still fires on a real gap.
+    """
+    return rf_raw.resample("ME").last().shift(1).iloc[1:]
+
+
 def run_pipeline(
     data_start: str = "2004-11-18",
     eval_start: str = "2008-01-01",
@@ -88,7 +103,8 @@ def run_pipeline(
 
     `weight_sources` maps strategy name to its weights (static Series or time-varying
     DataFrame, over each strategy's full history); `backtests` maps strategy name to its
-    `run_backtest` output sliced to `eval_start`; `rf` is the month-end risk-free series.
+    `run_backtest` output sliced to `eval_start`; `rf` is the month-end-indexed cash return,
+    each month using the rate known at its start (see `_monthly_riskfree`).
 
     Each strategy's backtest is run over its own full available history (immediately
     for the always-available strategies, after the warm-up for the rolling baselines),
@@ -102,9 +118,7 @@ def run_pipeline(
 
     prices = data.fetch_prices(UNIVERSE, data_start, end, cache_dir)
     rf_raw = data.fetch_riskfree(data_start, end, cache_dir)
-    # fetch_riskfree returns a monthly-decimal-rate series but never resamples it to
-    # month-end itself; align it to the same month-end convention as monthly_rets here.
-    rf = rf_raw.resample("ME").last()
+    rf = _monthly_riskfree(rf_raw)
 
     daily_rets = daily_log_returns(prices)
     monthly_rets = monthly_returns(daily_rets)
