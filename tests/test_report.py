@@ -167,6 +167,23 @@ def test_report_includes_full_period_and_three_subperiod_tables():
     assert report.count("CVaR") >= 4
 
 
+def test_report_does_not_crash_and_labels_insufficient_data_for_unreached_subperiod():
+    # Only 24 months starting 2008-01: the 2010-19 and 2020-latest sub-periods have zero
+    # observations in this slice. Must not crash, and must not render a misleading "nan%".
+    idx = pd.date_range("2008-01-31", periods=24, freq="M")
+    rng = np.random.default_rng(13)
+
+    def fake_bt(mu):
+        r = rng.normal(mu, 0.03, 24)
+        return pd.DataFrame({"net_return": r, "turnover": 0.1}, index=idx)
+
+    backtests = {"SPX": fake_bt(0.006), "1/N": fake_bt(0.005)}
+    rf = pd.Series(0.001, index=idx)
+    report = build_report(backtests, rf)
+    assert "nan%" not in report
+    assert "insufficient data" in report
+
+
 def test_cvar_is_labelled_and_signed_in_report_table():
     idx = pd.date_range("2008-01-31", periods=24, freq="M")
     rng = np.random.default_rng(9)

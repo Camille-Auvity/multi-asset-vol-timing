@@ -69,11 +69,18 @@ def _stats_table(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     rows = []
     for name, df in backtests.items():
         net = df["net_return"]
+        if len(net) < 2:
+            # Too little history in this slice (e.g. a sub-period the backtest hasn't
+            # reached yet) to estimate a standard deviation; say so explicitly rather than
+            # rendering a misleading "nan%" that a reader could misread as a real zero-ish
+            # outcome.
+            rows.append(f"| {name} | insufficient data | insufficient data | insufficient data | insufficient data |")
+            continue
         rf_aligned = rf.reindex(net.index)
         sharpe = annualized_sharpe(net, rf_aligned)
         mdd = max_drawdown(net)
         cvar = historical_cvar(net, level=0.95)
-        turnover = float(df["turnover"].mean()) if len(df) else float("nan")
+        turnover = float(df["turnover"].mean())
         rows.append(f"| {name} | {sharpe:.3f} | {mdd:.2%} | {cvar:.2%} | {turnover:.2%} |")
     return header + "\n".join(rows) + "\n"
 
