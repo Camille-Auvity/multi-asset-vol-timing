@@ -90,6 +90,18 @@ def _solve_gmv_weights(cov: np.ndarray, n: int, month: pd.Timestamp) -> np.ndarr
     return np.clip(result.x, 0.0, None)
 
 
+def _require_complete_window(trailing: pd.DataFrame, caller: str, month: pd.Timestamp) -> None:
+    """Fail loudly on NaN in a trailing estimation window, instead of silently estimating a
+    covariance from pairwise-deleted (`DataFrame.cov`) data or hitting Ledoit-Wolf's bare
+    `ValueError`."""
+    if trailing.isna().any().any():
+        bad = [str(c) for c in trailing.columns[trailing.isna().any()]]
+        raise ValueError(
+            f"{caller}: NaN monthly returns for {bad} in the trailing window ending before "
+            f"{month.date()}; refusing to estimate a covariance from incomplete data."
+        )
+
+
 def risk_parity_weights(monthly_rets: pd.DataFrame, window: int = 36) -> pd.DataFrame:
     """Rolling equal-risk-contribution (long-only, sum-to-one) weights.
 
@@ -104,6 +116,7 @@ def risk_parity_weights(monthly_rets: pd.DataFrame, window: int = 36) -> pd.Data
     for i in range(window, len(monthly_rets)):
         month = monthly_rets.index[i]
         trailing = monthly_rets.iloc[i - window : i]
+        _require_complete_window(trailing, "risk_parity_weights", month)
         cov = trailing.cov().values
         w = _solve_erc_weights(cov, n, month)
         w = w / w.sum()
@@ -125,6 +138,7 @@ def shrinkage_gmv_weights(monthly_rets: pd.DataFrame, window: int = 36) -> pd.Da
     for i in range(window, len(monthly_rets)):
         month = monthly_rets.index[i]
         trailing = monthly_rets.iloc[i - window : i]
+        _require_complete_window(trailing, "shrinkage_gmv_weights", month)
         cov = LedoitWolf().fit(trailing.values).covariance_
         w = _solve_gmv_weights(cov, n, month)
         w = w / w.sum()

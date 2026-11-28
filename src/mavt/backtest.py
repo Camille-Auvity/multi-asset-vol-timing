@@ -53,6 +53,25 @@ def run_backtest(
     rets_aligned = monthly_rets.loc[common_index, tickers]
     cash_aligned = cash_rate.loc[common_index]
 
+    # Fail loudly on any missing input inside the aligned window. A row-wise `.sum()` skips
+    # NaN, so a NaN sleeve return would otherwise be booked as a silent 0% return (with no
+    # cash credit for that weight), and a NaN weight or cash rate would corrupt the cash
+    # residual -- a biased result rather than an error.
+    for label, frame in (
+        ("weights", weights_aligned),
+        ("monthly returns", rets_aligned),
+        ("cash rate", cash_aligned.to_frame("cash_rate")),
+    ):
+        missing = frame.isna()
+        if missing.any().any():
+            bad_months = [str(d.date()) for d in frame.index[missing.any(axis=1)]]
+            bad_cols = [str(c) for c in frame.columns[missing.any(axis=0)]]
+            raise ValueError(
+                f"run_backtest: NaN {label} for {bad_cols} in aligned month(s) "
+                f"{bad_months[:5]}{' ...' if len(bad_months) > 5 else ''}; refusing to "
+                "compute a silently biased return."
+            )
+
     cash_weight = 1.0 - weights_aligned.sum(axis=1)
     gross_return = (weights_aligned * rets_aligned).sum(axis=1) + cash_weight * cash_aligned
 

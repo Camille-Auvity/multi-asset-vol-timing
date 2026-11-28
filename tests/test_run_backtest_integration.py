@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 import scripts.run_backtest as run_backtest_script
 from scripts.run_backtest import main
@@ -79,3 +80,28 @@ def test_main_produces_a_report_file_end_to_end(tmp_path, monkeypatch):
     text = out.read_text()
     for name in ("SPX", "1/N", "60/40", "RiskParity", "ShrinkageGMV", "VolTimed"):
         assert name in text
+
+
+def test_main_fails_loudly_on_a_price_gap_instead_of_booking_a_silent_zero(tmp_path, monkeypatch):
+    # GLD stops printing for the final month of the sample (a trailing gap, which
+    # `daily_log_returns` deliberately leaves as NaN rather than forward-filling). The
+    # rolling baselines' trailing windows never see that month, so the gap only reaches
+    # `run_backtest`, whose row-wise sum used to skip it and book GLD's sleeve at a silent 0%.
+    # The pipeline must raise instead.
+    def gappy_prices(tickers, start, end, cache_dir, fetch_fn=None):
+        prices = _fake_fetch_prices(tickers, start, end, cache_dir)
+        last_month = prices.index[-1].to_period("M")
+        prices.loc[prices.index.to_period("M") == last_month, "GLD"] = np.nan
+        return prices
+
+    monkeypatch.setattr(run_backtest_script.data, "fetch_prices", gappy_prices)
+    monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _fake_fetch_riskfree)
+
+    with pytest.raises(ValueError, match=r"run_backtest: NaN monthly returns for \['GLD'\]"):
+        main(
+            data_start="2000-01-01",
+            eval_start="2003-06-01",
+            cache_dir=tmp_path / "cache",
+            out_path=tmp_path / "report.md",
+        )
+    assert not (tmp_path / "report.md").exists()

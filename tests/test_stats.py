@@ -144,3 +144,24 @@ def test_jkm_z_sign_matches_excess_sharpe_difference_sign():
     z, _ = jkm_sharpe_diff_test(strat, spx, rf)
     assert sr_diff < 0
     assert np.sign(z) == np.sign(sr_diff)
+
+
+def test_jkm_drops_nan_pairs_before_estimating():
+    idx = pd.date_range("2008-01-31", periods=60, freq="ME")
+    rng = np.random.default_rng(29)
+    a = pd.Series(rng.normal(0.01, 0.03, 60), index=idx)
+    b = pd.Series(rng.normal(0.005, 0.04, 60), index=idx)
+    a_gappy = a.copy()
+    a_gappy.iloc[[3, 10, 40]] = np.nan
+    keep = a_gappy.notna()
+    # Same answer as running on the explicitly-paired subsample.
+    assert jkm_sharpe_diff_test(a_gappy, b, 0.0) == pytest.approx(
+        jkm_sharpe_diff_test(a[keep], b[keep], 0.0)
+    )
+
+
+def test_jkm_falls_back_to_degenerate_result_when_too_few_pairs_survive_dropna():
+    idx = pd.date_range("2008-01-31", periods=5, freq="ME")
+    a = pd.Series([0.01, np.nan, np.nan, np.nan, np.nan], index=idx)
+    b = pd.Series([0.02, 0.01, -0.01, 0.03, 0.0], index=idx)
+    assert jkm_sharpe_diff_test(a, b, 0.0) == (0.0, 1.0)

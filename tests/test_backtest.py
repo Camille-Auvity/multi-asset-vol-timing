@@ -73,3 +73,26 @@ def test_time_varying_weights_turnover_uses_the_previous_aligned_month_as_prior(
     assert out["turnover"].iloc[0] == pytest.approx(1.0)  # from all-cash into 100% A
     assert out["turnover"].iloc[1] == pytest.approx(2.0)  # sell 100% A, buy 100% B
     assert out["cost"].iloc[1] == pytest.approx(2.0 * 5.0 / 10000.0)
+
+
+@pytest.mark.parametrize("where", ["returns", "weights", "cash"])
+def test_backtest_raises_on_nan_inside_the_aligned_window_instead_of_booking_zero(where):
+    idx = pd.date_range("2020-01-31", periods=3, freq="ME")
+    rets = pd.DataFrame({"A": [0.01, 0.02, 0.03], "B": [0.0, 0.01, 0.0]}, index=idx)
+    w = pd.DataFrame({"A": [0.5, 0.5, 0.5], "B": [0.5, 0.5, 0.5]}, index=idx)
+    cash = pd.Series(0.001, index=idx)
+    if where == "returns":
+        rets.loc[idx[1], "B"] = float("nan")
+    elif where == "weights":
+        w.loc[idx[1], "A"] = float("nan")
+    else:
+        cash.loc[idx[1]] = float("nan")
+    with pytest.raises(ValueError, match="NaN"):
+        run_backtest(rets, w, cash, cost_bps=0.0)
+
+
+def test_backtest_raises_on_nan_return_for_a_static_weight_ticker():
+    idx = pd.date_range("2020-01-31", periods=2, freq="ME")
+    rets = pd.DataFrame({"A": [0.01, float("nan")]}, index=idx)
+    with pytest.raises(ValueError, match=r"NaN monthly returns.*'A'"):
+        run_backtest(rets, pd.Series({"A": 1.0}), pd.Series(0.0, index=idx), cost_bps=0.0)

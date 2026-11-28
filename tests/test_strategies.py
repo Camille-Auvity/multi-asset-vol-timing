@@ -138,3 +138,14 @@ def test_shrinkage_gmv_weights_raises_on_slsqp_non_convergence(monkeypatch):
     monkeypatch.setattr("mavt.strategies.minimize", fake_minimize)
     with pytest.raises(RuntimeError, match=r"shrinkage_gmv_weights.*2003-01-31"):
         shrinkage_gmv_weights(rets, window=36)
+
+
+@pytest.mark.parametrize("fn", [risk_parity_weights, shrinkage_gmv_weights])
+def test_rolling_strategies_raise_clearly_on_nan_in_trailing_window(fn):
+    idx = pd.date_range("2000-01-31", periods=40, freq="ME")
+    rets = pd.DataFrame(
+        np.random.default_rng(6).normal(0, 0.03, (40, 3)), columns=["A", "B", "C"], index=idx
+    )
+    rets.iloc[20, 1] = np.nan
+    with pytest.raises(ValueError, match=r"NaN monthly returns for \['B'\]"):
+        fn(rets, window=36)

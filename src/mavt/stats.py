@@ -23,6 +23,10 @@ _EULER_MASCHERONI = 0.5772156649015329
 # by floating-point noise rather than real dispersion.
 _VARIANCE_FLOOR = 1e-12
 
+# Fewest paired (non-NaN, same-date) observations for which `jkm_sharpe_diff_test` estimates
+# anything; below it the test degrades to "no evidence" (z=0, p=1).
+_MIN_PAIRED_OBS = 2
+
 
 def annualized_sharpe(net_returns: pd.Series, rf: pd.Series) -> float:
     """Annualized Sharpe ratio of `net_returns` in excess of `rf`, assuming monthly data.
@@ -76,6 +80,10 @@ def jkm_sharpe_diff_test(
     theta is at or below a small numerical floor (or either series has ~zero variance, which
     would otherwise divide by zero inside theta), there is no evidence of a Sharpe difference,
     so it returns `(0.0, 1.0)` rather than NaN or a spuriously "significant" result.
+
+    Dates where either excess-return leg is NaN are dropped *pairwise* before any moment is
+    estimated; if fewer than `_MIN_PAIRED_OBS` paired observations remain, the same
+    `(0.0, 1.0)` degenerate-case result is returned.
     """
     if isinstance(rf, pd.Series):
         paired = pd.concat({"a": returns_a, "b": returns_b, "rf": rf}, axis=1, join="inner")
@@ -84,12 +92,20 @@ def jkm_sharpe_diff_test(
     else:
         a, b = returns_a.align(returns_b, join="inner")
         a, b = a - float(rf), b - float(rf)
+
+    # Explicitly keep only dates where both excess-return legs are observed, so mu/sigma/
+    # sigma_ab are all estimated on the same paired sample (pandas' per-statistic skipna
+    # would otherwise silently estimate each moment on a different subset of dates).
+    paired_excess = pd.concat({"a": a, "b": b}, axis=1).dropna()
+    a, b = paired_excess["a"], paired_excess["b"]
     n = len(a)
+    if n < _MIN_PAIRED_OBS:
+        return 0.0, 1.0
 
     mu_a, mu_b = float(a.mean()), float(b.mean())
     sigma_a, sigma_b = float(a.std(ddof=1)), float(b.std(ddof=1))
 
-    if n < 2 or not np.isfinite(sigma_a) or not np.isfinite(sigma_b):
+    if not np.isfinite(sigma_a) or not np.isfinite(sigma_b):
         return 0.0, 1.0
     if sigma_a <= np.sqrt(_VARIANCE_FLOOR) or sigma_b <= np.sqrt(_VARIANCE_FLOOR):
         # Zero (or ~zero) variance in either series makes the mu_a*mu_b/(sigma_a*sigma_b) term
