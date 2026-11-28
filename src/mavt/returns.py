@@ -9,8 +9,8 @@ MONTHS_PER_YEAR = 12
 
 
 def daily_log_returns(prices: pd.DataFrame) -> pd.DataFrame:
-    """Return daily log returns for each column of date-indexed prices."""
-    return np.log(prices).diff()
+    """Return daily log returns, forward-filling interior gaps so a move across a gap is kept."""
+    return np.log(prices.ffill()).diff()
 
 
 def monthly_returns(daily_rets: pd.DataFrame) -> pd.DataFrame:
