@@ -12,19 +12,24 @@ See [`DESIGN.md`](DESIGN.md) for the full spec. The generated results are in
 
 ## Current result (monthly data, 2008-01 to 2026-10, 226 months)
 
-- VolTimed had the highest full-period excess-return Sharpe ratio: 0.91, against 0.67 for
-  SPX. Its max drawdown was -11.4%, against -46.3% for SPX.
+- VolTimed had the highest full-period excess-return Sharpe ratio: 0.92, against 0.67 for
+  SPX. Its max drawdown was -11.5%, against -46.3% for SPX.
 - The Jobson-Korkie-Memmel test finds VolTimed **not statistically distinguishable from
-  SPX** (z = 1.01, p = 0.31) over the full period. It is also not distinguishable in any
+  SPX** (z = 1.02, p = 0.31) over the full period. It is also not distinguishable in any
   of the three sub-periods.
 - None of the other baselines is distinguishable from SPX over the full period either.
 - The only significant labels are for 60/40, and they point in opposite directions in
   different regimes:
   - better than SPX in 2010–19 (p = 0.0004)
   - worse than SPX from 2020 on (p = 0.024)
-- These numbers use a fully walk-forward `target_var` and a start-of-month risk-free rate
-  (see Methodology). Earlier versions used a full-sample `target_var` (VolTimed Sharpe
-  0.87 then).
+- These numbers use a fully walk-forward `target_var`, a start-of-month risk-free rate,
+  per-asset costs, and cost-aware turnover control (see Methodology). Earlier versions used
+  a full-sample `target_var` (VolTimed Sharpe 0.87 then). The turnover control
+  cut average monthly turnover from 1.83% to 0.18% (RiskParity) and from 2.95% to 0.25%
+  (ShrinkageGMV), but both Sharpe ratios fell (0.77 to 0.69, 0.66 to 0.61). The costs saved
+  were about 1-2 bps a year, and the slower-moving weights earned less gross return over
+  this sample. VolTimed's turnover barely moved (26.4% to 26.1%), and its Sharpe went from
+  0.91 to 0.92.
 - Put plainly: the vol-timed portfolio cut drawdowns sharply. At this sample length, its
   risk-adjusted edge over SPX cannot be told apart from noise.
 
@@ -56,8 +61,8 @@ month has no prior rate, so it is dropped.
 | SPX | 100% SPY (the benchmark) |
 | 1/N | 1/3 each of SPY/AGG/GLD |
 | 60/40 | 60% SPY / 40% AGG |
-| RiskParity | Equal risk contribution from a trailing 36-month sample covariance |
-| ShrinkageGMV | Long-only global minimum variance from a trailing 36-month Ledoit-Wolf covariance |
+| RiskParity | Equal risk contribution from a trailing 36-month sample covariance, with a turnover penalty |
+| ShrinkageGMV | Long-only global minimum variance from a trailing 36-month Ledoit-Wolf covariance, with a turnover penalty |
 | VolTimed | The treatment, described below |
 
 **VolTimed (per-asset vol-managed sleeves).** Each asset starts at a base weight of 1/3.
@@ -76,6 +81,29 @@ invested, when it has been calm.
 monthly rebalance, for every strategy: SPY 2 bps, AGG 3 bps, GLD 5 bps (the equity ETF is
 the most liquid, gold the least). Moving into or out of cash is free. Weights reset to
 target every month, and drift within the month is not modelled.
+
+**Turnover control.** The course (Uppal, QPM ch. 3.8) gives three ways to handle costs in
+portfolio optimization: (1) ignore them when optimizing and deduct them from realized
+returns afterwards; (2) add them to a one-period optimization as a penalty on the change
+in weights; (3) solve the full dynamic problem (DeMiguel & Uppal 2005), which is out of
+scope here. Every strategy pays costs as in (1). On top of that:
+
+- The two optimized baselines use method 2. Each month's objective adds
+  `sum_i TC_i * |w_i - w_prev,i|`, where `TC_i` is the asset's one-way cost (decimal) and
+  `w_prev` is the strategy's own weights from the previous month, so it only uses past
+  information. ShrinkageGMV solves `min w'Sw + sum_i TC_i |w_i - w_prev,i|`. RiskParity adds
+  the same term to its equal-risk-contribution objective, measured on the final weights
+  and in monthly-variance units, so it now trades exact risk-contribution equality against
+  turnover. The L1 term is written as `p_i + m_i` with `w_i - w_prev,i = p_i - m_i` and
+  `p_i, m_i >= 0`, which keeps the problem smooth for the solver. Each strategy's first
+  month is solved without the penalty. The course calls this method theoretically
+  incorrect but easy: it weighs a one-off cost against one month of risk reduction.
+- VolTimed's weights come from a formula, not an optimizer, so there is nothing to
+  penalize. Instead it uses a 2-percentage-point no-trade band: a sleeve keeps last month's
+  weight unless its new target is at least 2 points away, in which case it trades to the
+  target exactly. If holding some sleeves while others trade would push total exposure
+  above 100%, the held sleeves that sit above their target are traded to it, so the
+  no-leverage cap still holds.
 
 **Evaluation window.** The rolling baselines need 36 months of trailing data, and
 VolTimed's `target_var` needs 24 (so VolTimed can trade from 2006-11, the rolling baselines
@@ -129,6 +157,10 @@ tried.
   - Turnover for each strategy's first month is measured from all cash.
   - The cost model is a fixed per-asset rate (2/3/5 bps), with no market impact and no
     ETF fees beyond what is already in adjusted prices.
+  - The turnover penalty is myopic (method 2 above), not the dynamic optimum. In this
+    sample it leaves RiskParity's risk contributions up to about 28 points away from
+    equal (about 11 points in a typical month) and both optimized baselines trade in
+    fewer than a quarter of months.
   - The universe is only three assets.
   - There are no borrowing costs, because the strategies never borrow.
 - **Data integrity.** The pipeline stops with an error, rather than continuing silently,
