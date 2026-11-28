@@ -42,6 +42,46 @@ def test_risk_parity_weights_equalize_risk_contribution_on_diagonal_covariance()
     assert (last >= -1e-9).all()
 
 
+def test_erc_solver_moves_off_one_over_n_on_real_scale_monthly_covariance():
+    # Realistic *monthly* scale: ~4.5%/month equity, ~1.2%/month bonds, ~5%/month gold ->
+    # variances ~2e-3, ~1.4e-4, ~2.5e-3. On a diagonal covariance the exact ERC solution
+    # is w_i proportional to 1/vol_i. A solver that stalls at its 1/N starting point on
+    # small-magnitude covariances fails this.
+    from mavt.strategies import _solve_erc_weights
+
+    vols = np.array([0.045, 0.012, 0.05])
+    cov = np.diag(vols**2)
+    w = _solve_erc_weights(cov, 3, pd.Timestamp("2010-01-31"))
+    w = w / w.sum()
+    expected = (1.0 / vols) / (1.0 / vols).sum()
+    assert np.max(np.abs(w - 1.0 / 3.0)) > 0.2
+    np.testing.assert_allclose(w, expected, atol=1e-4)
+
+
+def test_risk_parity_weights_differ_from_one_over_n_on_realistic_monthly_returns():
+    rng = np.random.default_rng(10)
+    n = 60
+    idx = pd.date_range("2000-01-31", periods=n, freq="ME")
+    rets = pd.DataFrame(
+        {
+            "SPY": rng.normal(0.007, 0.045, n),
+            "AGG": rng.normal(0.003, 0.012, n),
+            "GLD": rng.normal(0.006, 0.05, n),
+        },
+        index=idx,
+    )
+    w = risk_parity_weights(rets, window=36)
+    # Every month: weights must reflect the very different vols, not sit at 1/N.
+    assert (w.sub(1.0 / 3.0).abs().max(axis=1) > 0.15).all()
+    assert (w["AGG"] > w["SPY"]).all() and (w["AGG"] > w["GLD"]).all()
+    # And they must actually equalize relative risk contributions under the trailing cov.
+    last_month_pos = n - 1
+    cov = rets.iloc[last_month_pos - 36 : last_month_pos].cov().values
+    wl = w.iloc[-1].values
+    rc = wl * (cov @ wl) / (wl @ cov @ wl)
+    np.testing.assert_allclose(rc, 1.0 / 3.0, atol=1e-3)
+
+
 def test_shrinkage_gmv_weights_are_long_only_and_sum_to_one():
     rng = np.random.default_rng(1)
     idx = pd.date_range("2000-01-31", periods=40, freq="ME")

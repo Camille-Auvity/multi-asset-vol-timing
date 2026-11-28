@@ -30,11 +30,20 @@ def _long_only_sum_to_one_constraints(n: int) -> tuple[tuple, list[dict]]:
 
 
 def _erc_objective(w: np.ndarray, cov: np.ndarray) -> float:
+    """Dispersion of *relative* risk contributions around 1/n:
+    ``sum((w_i * (cov @ w)_i / (w' cov w) - 1/n)^2)``.
+
+    Using relative (fraction-of-total) contributions makes the objective exactly invariant
+    to the covariance's overall scale. An absolute-contribution objective scales with
+    ``cov**2``: on real monthly covariances (variances ~1e-4 to 1e-3) it is ~1e-9 at the
+    1/N starting point, which SLSQP's ``ftol`` check accepts immediately, reporting
+    success without ever moving off 1/N. The relative form is O(1) regardless of the
+    returns' units, so the solver actually optimizes.
+    """
     n = len(w)
     portfolio_var = w @ cov @ w
-    risk_contributions = w * (cov @ w)
-    target = portfolio_var / n
-    return float(np.sum((risk_contributions - target) ** 2))
+    relative_contributions = w * (cov @ w) / portfolio_var
+    return float(np.sum((relative_contributions - 1.0 / n) ** 2))
 
 
 def _solve_erc_weights(cov: np.ndarray, n: int, month: pd.Timestamp) -> np.ndarray:
