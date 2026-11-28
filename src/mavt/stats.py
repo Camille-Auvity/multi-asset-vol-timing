@@ -48,9 +48,18 @@ def historical_cvar(net_returns: pd.Series, level: float = 0.95) -> float:
     return float(tail.mean())
 
 
-def jkm_sharpe_diff_test(returns_a: pd.Series, returns_b: pd.Series) -> tuple[float, float]:
+def jkm_sharpe_diff_test(
+    returns_a: pd.Series, returns_b: pd.Series, rf: pd.Series | float
+) -> tuple[float, float]:
     """Memmel (2003)-corrected Jobson-Korkie test of equal Sharpe ratios between two paired
     (same-dates) return series. Returns `(z_stat, p_value)` for a two-sided test.
+
+    The test is run on *excess* returns, ``returns - rf``, for both legs -- the same
+    convention as `annualized_sharpe`, so the sign of `z` always agrees with the sign of the
+    Sharpe-ratio difference reported alongside it. (On raw returns a mostly-cash portfolio
+    looks like a high-Sharpe asset, because cash has a positive mean and ~zero volatility.)
+    `rf` is a per-period risk-free series (aligned on dates with both legs; only dates
+    present in all three are used) or a scalar; pass `rf=0.0` to test raw returns.
 
     Memmel's variance of the (unannualized) Sharpe-ratio-difference estimator, for sample size
     n, means mu_a/mu_b, standard deviations sigma_a/sigma_b and covariance sigma_ab:
@@ -68,7 +77,13 @@ def jkm_sharpe_diff_test(returns_a: pd.Series, returns_b: pd.Series) -> tuple[fl
     would otherwise divide by zero inside theta), there is no evidence of a Sharpe difference,
     so it returns `(0.0, 1.0)` rather than NaN or a spuriously "significant" result.
     """
-    a, b = returns_a.align(returns_b, join="inner")
+    if isinstance(rf, pd.Series):
+        paired = pd.concat({"a": returns_a, "b": returns_b, "rf": rf}, axis=1, join="inner")
+        a = paired["a"] - paired["rf"]
+        b = paired["b"] - paired["rf"]
+    else:
+        a, b = returns_a.align(returns_b, join="inner")
+        a, b = a - float(rf), b - float(rf)
     n = len(a)
 
     mu_a, mu_b = float(a.mean()), float(b.mean())

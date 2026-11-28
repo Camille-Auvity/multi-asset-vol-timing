@@ -291,3 +291,30 @@ def test_cvar_is_labelled_and_signed_in_report_table():
     assert "CVaR" in report
     # The CVaR column header must make the signed-loss convention explicit.
     assert re.search(r"CVaR[^\n|]*sign", report, re.IGNORECASE)
+
+
+def _line_for(report: str, name: str, section: str | None = None) -> str:
+    text = _section_after(report, section) if section else report
+    match = re.search(rf"- \*\*{re.escape(name)}\*\* vs SPX.*", text)
+    assert match, f"no JKM line for {name}"
+    return match.group(0)
+
+
+def test_mostly_cash_strategy_with_equal_excess_sharpe_is_not_distinguishable_from_spx():
+    # A 90%-cash strategy rf + 0.1*(spx - rf): identical *excess* Sharpe to SPX, but a much
+    # higher *raw*-return Sharpe. The report's JKM verdict must follow the excess-return
+    # convention used by its own Sharpe table, i.e. "not statistically distinguishable".
+    n = 226
+    idx = pd.date_range("2008-01-31", periods=n, freq="ME")
+    rng = np.random.default_rng(17)
+    rf = pd.Series(0.002 + 0.001 * np.sin(np.arange(n) / 12.0), index=idx)
+    spx = pd.Series(rng.normal(0.008, 0.045, n), index=idx)
+    mostly_cash = rf + 0.1 * (spx - rf)
+
+    def as_df(net):
+        return pd.DataFrame({"net_return": net, "turnover": 0.1}, index=idx)
+
+    report = build_report({"SPX": as_df(spx), "VolTimed": as_df(mostly_cash)}, rf)
+    full_line = _line_for(report, "VolTimed", "## Statistical significance vs SPX")
+    assert "not statistically distinguishable from SPX" in full_line
+    assert "better than SPX" not in report

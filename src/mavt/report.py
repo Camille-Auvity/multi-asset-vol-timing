@@ -93,8 +93,12 @@ def _stats_table(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     return header + "\n".join(rows) + "\n"
 
 
-def _jkm_section(backtests: dict[str, pd.DataFrame]) -> str:
+def _jkm_section(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     """Per-strategy JKM comparison vs. SPX, each line carrying the exact three-way label.
+
+    The test runs on excess-of-`rf` returns for both legs (the same convention as the
+    Sharpe column of `_stats_table`), so a "better"/"worse" label always agrees in sign with
+    the Sharpe difference shown in the table.
 
     `backtests` may already be sliced to a sub-period, in which case this compares each
     strategy against SPX *within that slice only* (so a strategy can be labelled
@@ -121,7 +125,7 @@ def _jkm_section(backtests: dict[str, pd.DataFrame]) -> str:
                 f"period (n = {n_paired} paired observations)."
             )
             continue
-        z, p = jkm_sharpe_diff_test(strat_net, spx_net)
+        z, p = jkm_sharpe_diff_test(strat_net, spx_net, rf)
         label = _label_vs_spx(z, p)
         lines.append(f"- **{name}** vs SPX: z = {z:.3f}, p = {p:.4f} — {label}")
     return "\n".join(lines) + "\n"
@@ -206,7 +210,7 @@ def build_report(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     sections.append(_stats_table(backtests, rf))
 
     sections.append("\n## Statistical significance vs SPX (Jobson-Korkie-Memmel, full period)\n")
-    sections.append(_jkm_section(backtests))
+    sections.append(_jkm_section(backtests, rf))
 
     sections.append("\n## Deflated Sharpe Ratio (full period)\n")
     sections.append(_dsr_section(backtests, rf))
@@ -217,6 +221,6 @@ def build_report(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
         sections.append(f"\n### {label}\n")
         sections.append(_stats_table(period_backtests, rf))
         sections.append(f"\n**Statistical significance vs SPX ({label}):**\n\n")
-        sections.append(_jkm_section(period_backtests))
+        sections.append(_jkm_section(period_backtests, rf))
 
     return "\n".join(sections) + "\n"
