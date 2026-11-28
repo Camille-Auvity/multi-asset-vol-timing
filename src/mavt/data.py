@@ -38,7 +38,16 @@ def fetch_prices(
     path = _cache_path(cache_dir, "prices", [list(tickers), start, end])
     if path.exists():
         return pd.read_parquet(path)
-    df = (fetch_fn or _yf_prices)(list(tickers), start, end)[list(tickers)]
+    df = (fetch_fn or _yf_prices)(list(tickers), start, end)
+    if df.empty:
+        raise ValueError(f"no price data returned for {list(tickers)} {start}..{end}")
+    missing = [t for t in tickers if t not in df.columns]
+    if missing:
+        raise ValueError(f"no price column returned for {missing}")
+    all_nan = [t for t in tickers if df[t].isna().all()]
+    if all_nan:
+        raise ValueError(f"price columns are entirely NaN for {all_nan}")
+    df = df[list(tickers)]
     cache_dir.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path)
     return df
@@ -56,6 +65,8 @@ def fetch_riskfree(
     if path.exists():
         return pd.read_parquet(path).iloc[:, 0]
     annual_pct = (fetch_fn or _yf_riskfree)(start, end)
+    if annual_pct.empty or annual_pct.isna().all():
+        raise ValueError(f"no usable risk-free data returned for {start}..{end}")
     monthly = (annual_pct / 100.0 / 12.0).rename("rf")
     cache_dir.mkdir(parents=True, exist_ok=True)
     monthly.to_frame().to_parquet(path)
