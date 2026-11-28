@@ -20,6 +20,7 @@ import pandas as pd
 from scipy.stats import kurtosis as scipy_kurtosis
 from scipy.stats import skew as scipy_skew
 
+from mavt.returns import MONTHS_PER_YEAR
 from mavt.stats import (
     annualized_sharpe,
     deflated_sharpe_ratio,
@@ -134,27 +135,38 @@ def _jkm_section(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
 def _dsr_inputs_for_period(
     backtests: dict[str, pd.DataFrame], rf: pd.Series
 ) -> tuple[str, float, int, int, float, float, float]:
-    """Compute the Deflated Sharpe Ratio inputs for the best-Sharpe strategy among
-    `backtests`, per the project's settled convention:
+    """Compute the Deflated Sharpe Ratio inputs for the best-Sharpe strategy *variant*.
 
-    - `n_trials` = number of strategies compared (`len(backtests)`).
-    - `sharpe_variance_across_trials` = sample variance (ddof=1) of every strategy's own
-      `annualized_sharpe`.
-    - `skew`/`kurtosis` (regular, non-excess convention) = of the best-Sharpe strategy's net
+    The DSR corrects for having searched over several strategy variants, so the trial set is
+    every strategy in `backtests` **except the `SPX` benchmark**: SPX is the fixed yardstick
+    every variant is compared against, not a variant that was tried and could have been
+    selected. (If `SPX` is the only entry, it is used as the sole trial.)
+
+    - `n_trials` = number of non-SPX strategies.
+    - `sharpe_variance_across_trials` = sample variance (ddof=1) of those strategies'
+      `annualized_sharpe` (0.0 with fewer than two trials).
+    - `skew`/`kurtosis` (regular, non-excess convention) = of the best-Sharpe trial's net
       monthly returns.
+
+    Sharpe ratios and their cross-trial variance are returned **annualized** (for display);
+    `_dsr_section` de-annualizes them before calling `deflated_sharpe_ratio`, whose standard
+    error is in per-observation (monthly) units, consistent with `n_obs` monthly returns.
 
     Returns `(best_name, best_sharpe, n_obs, n_trials, variance_across_trials, skew, kurtosis)`.
     """
+    trial_names = [name for name in backtests if name != SPX_KEY] or list(backtests)
     sharpes = {
-        name: annualized_sharpe(df["net_return"], rf.reindex(df.index))
-        for name, df in backtests.items()
+        name: annualized_sharpe(backtests[name]["net_return"], rf.reindex(backtests[name].index))
+        for name in trial_names
     }
     # NaN-safe argmax: a strategy with too little history (NaN Sharpe) must never be
     # preferred over one with a real, finite Sharpe.
     best_name = max(sharpes, key=lambda k: sharpes[k] if np.isfinite(sharpes[k]) else -np.inf)
     best_sharpe = sharpes[best_name]
-    n_trials = len(backtests)
-    variance_across_trials = float(np.var(list(sharpes.values()), ddof=1))
+    n_trials = len(trial_names)
+    variance_across_trials = (
+        float(np.var(list(sharpes.values()), ddof=1)) if n_trials >= 2 else 0.0
+    )
 
     best_returns = backtests[best_name]["net_return"]
     n_obs = int(len(best_returns))
@@ -168,21 +180,28 @@ def _dsr_section(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     best_name, best_sharpe, n_obs, n_trials, variance_across_trials, skew, kurtosis = (
         _dsr_inputs_for_period(backtests, rf)
     )
+    # De-annualize: the Mertens/PSR standard error inside `deflated_sharpe_ratio` is for a
+    # per-period Sharpe estimated from `n_obs` per-period (monthly) returns. An annualized
+    # Sharpe is sqrt(12) x the monthly one, so its cross-trial variance is 12 x larger.
+    monthly_sharpe = best_sharpe / np.sqrt(MONTHS_PER_YEAR)
+    monthly_variance_across_trials = variance_across_trials / MONTHS_PER_YEAR
     dsr = deflated_sharpe_ratio(
-        sharpe=best_sharpe,
+        sharpe=monthly_sharpe,
         n_obs=n_obs,
         n_trials=n_trials,
-        sharpe_variance_across_trials=variance_across_trials,
+        sharpe_variance_across_trials=monthly_variance_across_trials,
         skew=skew,
         kurtosis=kurtosis,
     )
     return (
-        f"Best-Sharpe strategy: **{best_name}** "
-        f"(Sharpe = {best_sharpe:.3f}, n_obs = {n_obs}, n_trials = {n_trials}, "
+        f"Best-Sharpe strategy variant (SPX benchmark excluded from the trial set): "
+        f"**{best_name}** (annualized Sharpe = {best_sharpe:.3f}, i.e. monthly Sharpe = "
+        f"{monthly_sharpe:.3f}; n_obs = {n_obs} months, n_trials = {n_trials}, "
         f"skew = {skew:.3f}, kurtosis = {kurtosis:.3f}).\n\n"
         f"Deflated Sharpe Ratio = {dsr:.3f} — the probability that this Sharpe is "
         f"genuinely positive after correcting for having tried {n_trials} strategy "
-        "variants and for non-normal returns.\n"
+        "variants and for non-normal returns (computed on monthly-unit Sharpe ratios, "
+        "consistent with the monthly observation count).\n"
     )
 
 
@@ -195,7 +214,7 @@ def build_report(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
 
     Sections: (a) full-period stats table, (b) per-strategy JKM test vs. SPX with the fixed
     three-way honest-labelling rule, (c) Deflated Sharpe Ratio for the best-Sharpe strategy
-    across all `len(backtests)` strategies compared, (d) the same stats table *and* a JKM
+    variant across the non-SPX strategies compared (SPX is the benchmark, not a trial), (d) the same stats table *and* a JKM
     comparison vs. SPX (same three-way rule), repeated for each of the three fixed
     sub-periods (Global Constraints) — a strategy can be labelled differently in different
     regimes, per DESIGN.md's goal of stating clearly "whether and when" a strategy beats

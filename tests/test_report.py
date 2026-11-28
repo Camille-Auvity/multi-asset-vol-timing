@@ -220,24 +220,61 @@ def test_dsr_inputs_use_best_sharpe_strategy_and_correct_n_trials_skew_kurtosis(
         _dsr_inputs_for_period(backtests, rf)
     )
 
-    sharpes = {
+    # SPX is the benchmark, not a strategy variant: it is excluded from the trial set.
+    trial_sharpes = {
         name: annualized_sharpe(df["net_return"], rf.reindex(df.index))
         for name, df in backtests.items()
+        if name != "SPX"
     }
-    expected_best_name = max(sharpes, key=lambda k: sharpes[k])
+    expected_best_name = max(trial_sharpes, key=lambda k: trial_sharpes[k])
 
     assert best_name == expected_best_name == "High"
-    assert best_sharpe == pytest.approx(sharpes["High"])
-    assert n_trials == len(backtests) == 3
+    assert best_sharpe == pytest.approx(trial_sharpes["High"])
+    assert n_trials == len(backtests) - 1 == 2
     assert n_obs == len(backtests[best_name]["net_return"]) == 48
 
-    expected_variance = np.var(list(sharpes.values()), ddof=1)
+    expected_variance = np.var(list(trial_sharpes.values()), ddof=1)
     assert variance_across_trials == pytest.approx(expected_variance)
 
     expected_skew = scipy_skew(backtests[best_name]["net_return"])
     expected_kurtosis = scipy_kurtosis(backtests[best_name]["net_return"], fisher=False)
     assert sk == pytest.approx(expected_skew)
     assert ku == pytest.approx(expected_kurtosis)
+
+
+def test_dsr_receives_de_annualized_sharpe_and_variance(monkeypatch):
+    # deflated_sharpe_ratio's Mertens standard error is in per-observation units, and n_obs
+    # counts *monthly* returns, so the report must pass the monthly Sharpe
+    # (annualized / sqrt(12)) and the monthly cross-trial variance (annualized / 12).
+    import mavt.report as report_mod
+
+    idx = pd.date_range("2008-01-31", periods=120, freq="ME")
+    rng = np.random.default_rng(41)
+
+    def as_df(net):
+        return pd.DataFrame({"net_return": net, "turnover": 0.1}, index=idx)
+
+    backtests = {
+        "SPX": as_df(pd.Series(rng.normal(0.006, 0.04, 120), index=idx)),
+        "A": as_df(pd.Series(rng.normal(0.004, 0.02, 120), index=idx)),
+        "B": as_df(pd.Series(rng.normal(0.009, 0.03, 120), index=idx)),
+    }
+    rf = pd.Series(0.001, index=idx)
+    _, ann_sharpe, n_obs, n_trials, ann_var, _, _ = _dsr_inputs_for_period(backtests, rf)
+
+    captured = {}
+
+    def spy_dsr(**kwargs):
+        captured.update(kwargs)
+        return 0.5
+
+    monkeypatch.setattr(report_mod, "deflated_sharpe_ratio", spy_dsr)
+    build_report(backtests, rf)
+
+    assert captured["sharpe"] == pytest.approx(ann_sharpe / np.sqrt(12))
+    assert captured["sharpe_variance_across_trials"] == pytest.approx(ann_var / 12)
+    assert captured["n_obs"] == n_obs == 120
+    assert captured["n_trials"] == n_trials == 2
 
 
 def test_report_includes_full_period_and_three_subperiod_tables():
