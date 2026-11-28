@@ -1,0 +1,53 @@
+"""End-to-end integration test for the Task 8 CLI script.
+
+Monkeypatches `mavt.data.fetch_prices` / `fetch_riskfree` wholesale (not just their
+`fetch_fn` hooks) so `main()` runs its full real wiring -- data -> returns/vol_timing ->
+strategies -> backtest -> report -- against a small synthetic multi-year daily series,
+long enough to clear the 36-month risk-parity/shrinkage-GMV warm-up, with no network
+access.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+import scripts.run_backtest as run_backtest_script
+from scripts.run_backtest import main
+
+_SYNTHETIC_START = "2000-01-01"
+_SYNTHETIC_END = "2006-12-31"
+
+
+def _fake_fetch_prices(tickers, start, end, cache_dir, fetch_fn=None):
+    idx = pd.date_range(_SYNTHETIC_START, _SYNTHETIC_END, freq="B")
+    rng = np.random.default_rng(42)
+    data = {}
+    for i, ticker in enumerate(tickers):
+        daily_log_rets = rng.normal(0.0003, 0.008, len(idx))
+        data[ticker] = 100.0 * np.exp(np.cumsum(daily_log_rets)) + i  # tiny offset per ticker
+    return pd.DataFrame(data, index=idx)
+
+
+def _fake_fetch_riskfree(start, end, cache_dir, fetch_fn=None):
+    idx = pd.date_range(_SYNTHETIC_START, _SYNTHETIC_END, freq="B")
+    # Already in the "monthly decimal rate" convention fetch_riskfree normally returns,
+    # at daily frequency -- matching the real function's (deliberate) lack of resampling.
+    return pd.Series(0.001, index=idx, name="rf")
+
+
+def test_main_produces_a_report_file_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_backtest_script.data, "fetch_prices", _fake_fetch_prices)
+    monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _fake_fetch_riskfree)
+
+    out = main(
+        data_start="2000-01-01",
+        eval_start="2003-06-01",
+        cache_dir=tmp_path / "cache",
+        out_path=tmp_path / "report.md",
+    )
+
+    assert out.exists()
+    text = out.read_text()
+    for name in ("SPX", "1/N", "60/40", "RiskParity", "ShrinkageGMV", "VolTimed"):
+        assert name in text

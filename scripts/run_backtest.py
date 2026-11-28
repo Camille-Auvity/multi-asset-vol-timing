@@ -1,0 +1,110 @@
+"""End-to-end CLI script: wires every `mavt` module into the project's actual report.
+
+Pipeline: `data` (fetch prices/risk-free) -> `returns`/`vol_timing` (daily -> monthly
+returns, realized variance, vol-timed sleeve weights) -> `strategies` (static and
+rolling baseline weight sources) -> `backtest.run_backtest` (one run per strategy,
+over that strategy's own full available history) -> `report.build_report`.
+
+No new statistics, optimization, or data-fetching logic lives here -- every
+computation beyond plain composition belongs to an earlier module.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from mavt import data
+from mavt.backtest import run_backtest
+from mavt.report import build_report
+from mavt.returns import daily_log_returns, monthly_realized_variance, monthly_returns
+from mavt.strategies import (
+    equal_weight,
+    risk_parity_weights,
+    shrinkage_gmv_weights,
+    sixty_forty,
+)
+from mavt.vol_timing import vol_timed_weights
+
+# Universe (MVP, Global Constraints): equity = SPY, bonds = AGG, gold = GLD.
+UNIVERSE = ["SPY", "AGG", "GLD"]
+
+# Trailing window for the risk-parity / shrinkage-GMV baselines (Task 4 default).
+WARMUP_WINDOW = 36
+
+# One-way transaction cost, in basis points, charged to every strategy (Global Constraints).
+COST_BPS = 5.0
+
+
+def _today_month_start() -> str:
+    """The first day of the current calendar month, used as the fetch end date so the
+    downloaded sample never includes a still-in-progress (incomplete) month."""
+    today = date.today()
+    return date(today.year, today.month, 1).isoformat()
+
+
+def _target_var(monthly_rets: pd.DataFrame) -> pd.Series:
+    """Full-sample variance of each ticker's monthly returns over the entire downloaded
+    sample (Global Constraints: "target_var_i is the full-sample variance of asset i's
+    monthly log returns" -- the project's settled convention for `vol_timed_weights`)."""
+    return pd.Series(
+        {ticker: np.var(monthly_rets[ticker].dropna(), ddof=1) for ticker in monthly_rets.columns}
+    )
+
+
+def main(
+    data_start: str = "2004-11-18",
+    eval_start: str = "2008-01-01",
+    cache_dir: Path = Path("data/cache"),
+    out_path: Path = Path("results/report.md"),
+) -> Path:
+    """Run all six strategies end-to-end and write the markdown report to `out_path`.
+
+    Each strategy's backtest is run over its own full available history (immediately
+    for the always-available strategies, after the warm-up for the rolling baselines),
+    and only sliced to `eval_start` *after* `run_backtest` -- never before -- so the
+    one-time "full move from all-cash" turnover/cost spike that `run_backtest` charges
+    on a strategy's very first row lands in the discarded warm-up period instead of
+    contaminating the first reported comparison month for every strategy.
+    """
+    cache_dir = Path(cache_dir)
+    out_path = Path(out_path)
+    end = _today_month_start()
+
+    prices = data.fetch_prices(UNIVERSE, data_start, end, cache_dir)
+    rf_raw = data.fetch_riskfree(data_start, end, cache_dir)
+    # fetch_riskfree returns a monthly-decimal-rate series but never resamples it to
+    # month-end itself; align it to the same month-end convention as monthly_rets here.
+    rf = rf_raw.resample("ME").last()
+
+    daily_rets = daily_log_returns(prices)
+    monthly_rets = monthly_returns(daily_rets)
+    realized_var = monthly_realized_variance(daily_rets)
+    target_var = _target_var(monthly_rets)
+
+    weight_sources = {
+        "SPX": equal_weight(["SPY"]),
+        "1/N": equal_weight(UNIVERSE),
+        "60/40": sixty_forty(),
+        "RiskParity": risk_parity_weights(monthly_rets, window=WARMUP_WINDOW),
+        "ShrinkageGMV": shrinkage_gmv_weights(monthly_rets, window=WARMUP_WINDOW),
+        "VolTimed": vol_timed_weights(realized_var, target_var),
+    }
+
+    backtests = {}
+    for name, weights in weight_sources.items():
+        full_result = run_backtest(monthly_rets, weights, rf, cost_bps=COST_BPS)
+        backtests[name] = full_result.loc[eval_start:]
+
+    report_text = build_report(backtests, rf)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(report_text)
+    return out_path
+
+
+if __name__ == "__main__":
+    main()
