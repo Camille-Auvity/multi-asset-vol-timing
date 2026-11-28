@@ -69,11 +69,13 @@ def _slice_period(df: pd.DataFrame, start: str, end: str | None) -> pd.DataFrame
 
 
 def _stats_table(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
-    """Markdown table: Sharpe, max drawdown, CVaR (signed loss), avg turnover per strategy."""
+    """Markdown table: Sharpe, max drawdown, CVaR (signed loss), avg turnover and avg cost
+    (in bps of NAV per month, from `run_backtest`'s `cost` column; "n/a" if absent) per
+    strategy."""
     header = (
         "| Strategy | Annualized Sharpe | Max Drawdown | "
-        "CVaR (95%, monthly, signed loss) | Avg Monthly Turnover |\n"
-        "|---|---|---|---|---|\n"
+        "CVaR (95%, monthly, signed loss) | Avg Monthly Turnover | Avg Monthly Cost |\n"
+        "|---|---|---|---|---|---|\n"
     )
     rows = []
     for name, df in backtests.items():
@@ -83,14 +85,20 @@ def _stats_table(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
             # reached yet) to estimate a standard deviation; say so explicitly rather than
             # rendering a misleading "nan%" that a reader could misread as a real zero-ish
             # outcome.
-            rows.append(f"| {name} | insufficient data | insufficient data | insufficient data | insufficient data |")
+            rows.append(
+                f"| {name} | insufficient data | insufficient data | insufficient data | "
+                "insufficient data | insufficient data |"
+            )
             continue
         rf_aligned = rf.reindex(net.index)
         sharpe = annualized_sharpe(net, rf_aligned)
         mdd = max_drawdown(net)
         cvar = historical_cvar(net, level=0.95)
         turnover = float(df["turnover"].mean())
-        rows.append(f"| {name} | {sharpe:.3f} | {mdd:.2%} | {cvar:.2%} | {turnover:.2%} |")
+        cost = f"{float(df['cost'].mean()) * 1e4:.2f} bps" if "cost" in df else "n/a"
+        rows.append(
+            f"| {name} | {sharpe:.3f} | {mdd:.2%} | {cvar:.2%} | {turnover:.2%} | {cost} |"
+        )
     return header + "\n".join(rows) + "\n"
 
 
@@ -205,8 +213,31 @@ def _dsr_section(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     )
 
 
+def _format_cost_schedule(cost_bps: float | pd.Series) -> str:
+    """`5 bps` for a uniform rate, `SPY 2 bps, AGG 3 bps, GLD 5 bps` for a per-ticker one."""
+    if isinstance(cost_bps, pd.Series):
+        return ", ".join(f"{ticker} {rate:g} bps" for ticker, rate in cost_bps.items())
+    return f"{cost_bps:g} bps"
+
+
+def _costs_line(cost_bps: float | pd.Series) -> str:
+    if isinstance(cost_bps, pd.Series):
+        return (
+            f"- **Costs:** per-asset one-way rates ({_format_cost_schedule(cost_bps)}) per "
+            "unit of that asset's own one-way turnover, charged at every monthly rebalance to "
+            "every strategy; the cash leg is free (no intra-month drift modelled).\n"
+        )
+    return (
+        f"- **Costs:** {_format_cost_schedule(cost_bps)} per unit of one-way turnover, charged "
+        "at every monthly rebalance to every strategy (no intra-month drift modelled).\n"
+    )
+
+
 def _methodology_section(
-    universe: tuple[str, ...], cost_bps: float, warmup_months: int, target_var_min_months: int
+    universe: tuple[str, ...],
+    cost_bps: float | pd.Series,
+    warmup_months: int,
+    target_var_min_months: int,
 ) -> str:
     """Short, fixed disclosure of the conventions every number below depends on."""
     return (
@@ -226,9 +257,8 @@ def _methodology_section(
         "timing signal use only data available at the start of month t. It needs "
         f"{target_var_min_months} past months before it is valid, a {target_var_min_months}"
         "-month warm-up that ends well before the reported track record starts.\n"
-        f"- **Costs:** {cost_bps:g} bps per unit of one-way turnover, charged at every "
-        "monthly rebalance to every strategy (no intra-month drift modelled).\n"
-        f"- **Warm-up:** risk parity and shrinkage-GMV need a {warmup_months}-month trailing "
+        + _costs_line(cost_bps)
+        + f"- **Warm-up:** risk parity and shrinkage-GMV need a {warmup_months}-month trailing "
         "covariance, so the reported track record starts only after that warm-up, on the "
         "same dates for every strategy.\n"
         "- **Significance:** Sharpe ratios *and* the Jobson-Korkie-Memmel tests both use "
@@ -247,7 +277,7 @@ def build_report(
     rf: pd.Series,
     *,
     universe: tuple[str, ...] = ("SPY", "AGG", "GLD"),
-    cost_bps: float = 5.0,
+    cost_bps: float | pd.Series = 5.0,
     warmup_months: int = 36,
     target_var_min_months: int = 24,
 ) -> str:

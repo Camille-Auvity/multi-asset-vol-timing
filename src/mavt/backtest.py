@@ -11,7 +11,7 @@ def run_backtest(
     monthly_rets: pd.DataFrame,
     weights: pd.DataFrame | pd.Series,
     cash_rate: pd.Series,
-    cost_bps: float = 5.0,
+    cost_bps: float | pd.Series = 5.0,
 ) -> pd.DataFrame:
     """Run a cost- and turnover-aware backtest for a single weight scheme.
 
@@ -29,6 +29,12 @@ def run_backtest(
     all cash); for later months they are the previous *aligned* month's target weights. This
     MVP does not model intra-month drift between rebalances — weights are reset to target
     every month.
+
+    `cost_bps` is the one-way transaction cost in basis points. A `float` charges one uniform
+    rate on total turnover: ``cost = turnover * cost_bps / 1e4``. A `pd.Series` indexed by
+    ticker charges each ticker's own rate on its own turnover, then sums:
+    ``cost = (|w_t - w_{t-1}| * cost_bps / 1e4).sum()`` (e.g. a cheaper equity ETF than a
+    gold ETF). Every traded ticker must have a rate in the Series. Cash is never charged.
 
     Returns a DataFrame indexed by month with columns `gross_return`, `cost`, `net_return`,
     `turnover`.
@@ -76,8 +82,19 @@ def run_backtest(
     gross_return = (weights_aligned * rets_aligned).sum(axis=1) + cash_weight * cash_aligned
 
     prior_weights = weights_aligned.shift(1).fillna(0.0)
-    turnover = (weights_aligned - prior_weights).abs().sum(axis=1)
-    cost = turnover * cost_bps / 10000.0
+    per_ticker_turnover = (weights_aligned - prior_weights).abs()
+    turnover = per_ticker_turnover.sum(axis=1)
+    if isinstance(cost_bps, pd.Series):
+        rates = cost_bps.reindex(weights_aligned.columns)
+        if rates.isna().any():
+            missing_rates = [str(c) for c in rates.index[rates.isna()]]
+            raise ValueError(
+                f"run_backtest: no per-ticker cost rate for {missing_rates}; refusing to "
+                "trade them for free."
+            )
+        cost = (per_ticker_turnover * rates / 10000.0).sum(axis=1)
+    else:
+        cost = turnover * cost_bps / 10000.0
     net_return = gross_return - cost
 
     return pd.DataFrame(

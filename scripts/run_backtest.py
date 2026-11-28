@@ -44,8 +44,10 @@ WARMUP_WINDOW = 36
 # variance, not a full covariance matrix.
 TARGET_VAR_MIN_MONTHS = 24
 
-# One-way transaction cost, in basis points, charged to every strategy (Global Constraints).
-COST_BPS = 5.0
+# One-way transaction cost per asset, in basis points, charged on each asset's own turnover
+# for every strategy. Ordered by liquidity: the equity ETF is cheapest to trade, the bond ETF
+# a little dearer, the gold ETF dearest. The cash leg is free.
+ASSET_COST_BPS = pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0})
 
 
 def _today_month_start() -> str:
@@ -136,7 +138,7 @@ def run_pipeline(
 
     backtests = {}
     for name, weights in weight_sources.items():
-        full_result = run_backtest(monthly_rets, weights, rf, cost_bps=COST_BPS)
+        full_result = run_backtest(monthly_rets, weights, rf, cost_bps=ASSET_COST_BPS)
         backtests[name] = full_result.loc[eval_start:]
 
     return weight_sources, backtests, rf
@@ -157,7 +159,7 @@ def main(
         backtests,
         rf,
         universe=tuple(UNIVERSE),
-        cost_bps=COST_BPS,
+        cost_bps=ASSET_COST_BPS,
         warmup_months=WARMUP_WINDOW,
         target_var_min_months=TARGET_VAR_MIN_MONTHS,
     )

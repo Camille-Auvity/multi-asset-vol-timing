@@ -375,3 +375,23 @@ def test_report_opens_with_methodology_and_limitations_disclosure():
         assert must_mention in section, must_mention
     # The old full-sample target_var look-ahead disclosure is gone (it is no longer true).
     assert "full-sample" not in section and "disclosed look-ahead" not in section
+
+
+def test_methodology_states_the_per_asset_cost_schedule_when_given_a_series():
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
+    rng = np.random.default_rng(5)
+    backtests = {
+        name: pd.DataFrame(
+            {"net_return": rng.normal(0.005, 0.03, 24), "turnover": 0.1, "cost": 2.5e-5},
+            index=idx,
+        )
+        for name in ("SPX", "VolTimed")
+    }
+    schedule = pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0})
+    report = build_report(backtests, pd.Series(0.001, index=idx), cost_bps=schedule)
+    section = _section_after(report, "## Methodology & limitations")
+    assert "SPY 2 bps, AGG 3 bps, GLD 5 bps" in section
+    assert "5 bps per unit of one-way turnover" not in section
+    # The stats table reports each strategy's average monthly cost (2.5e-5 = 0.25 bps).
+    assert "Avg Monthly Cost" in report
+    assert re.search(r"^\| VolTimed \|.*\| 0\.25 bps \|$", report, re.M)

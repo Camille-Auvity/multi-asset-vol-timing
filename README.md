@@ -72,9 +72,10 @@ scaled down proportionally, and anything below 100% is held in cash at the T-bil
 The strategy cuts risk when an asset has just been volatile and adds it back, up to fully
 invested, when it has been calm.
 
-**Costs.** 5 bps per unit of one-way turnover, charged at every monthly rebalance to
-every strategy. Weights reset to target every month, and drift within the month is not
-modelled.
+**Costs.** A per-asset one-way rate, charged on each asset's own turnover at every
+monthly rebalance, for every strategy: SPY 2 bps, AGG 3 bps, GLD 5 bps (the equity ETF is
+the most liquid, gold the least). Moving into or out of cash is free. Weights reset to
+target every month, and drift within the month is not modelled.
 
 **Evaluation window.** The rolling baselines need 36 months of trailing data, and
 VolTimed's `target_var` needs 24 (so VolTimed can trade from 2006-11, the rolling baselines
@@ -126,8 +127,8 @@ tried.
 - **Simplifications in this first version:**
   - Weights reset to target every month, and drift within the month is ignored.
   - Turnover for each strategy's first month is measured from all cash.
-  - The cost model is one flat 5 bps rate, with no market impact and no ETF fees beyond
-    what is already in adjusted prices.
+  - The cost model is a fixed per-asset rate (2/3/5 bps), with no market impact and no
+    ETF fees beyond what is already in adjusted prices.
   - The universe is only three assets.
   - There are no borrowing costs, because the strategies never borrow.
 - **Data integrity.** The pipeline stops with an error, rather than continuing silently,
