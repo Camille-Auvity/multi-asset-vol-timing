@@ -29,33 +29,57 @@ def _long_only_sum_to_one_constraints(n: int) -> tuple[tuple, list[dict]]:
     return bounds, constraints
 
 
-def _erc_objective(w: np.ndarray, cov: np.ndarray) -> float:
-    """Dispersion of *relative* risk contributions around 1/n:
-    ``sum((w_i * (cov @ w)_i / (w' cov w) - 1/n)^2)``.
+# Largest allowed gap between any asset's relative risk contribution and 1/n after an ERC
+# solve; a larger gap means the solver did not actually reach equal risk contributions.
+_ERC_RC_TOLERANCE = 1e-4
 
-    Using relative (fraction-of-total) contributions makes the objective exactly invariant
-    to the covariance's overall scale. An absolute-contribution objective scales with
-    ``cov**2``: on real monthly covariances (variances ~1e-4 to 1e-3) it is ~1e-9 at the
-    1/N starting point, which SLSQP's ``ftol`` check accepts immediately, reporting
-    success without ever moving off 1/N. The relative form is O(1) regardless of the
-    returns' units, so the solver actually optimizes.
-    """
-    n = len(w)
-    portfolio_var = w @ cov @ w
-    relative_contributions = w * (cov @ w) / portfolio_var
-    return float(np.sum((relative_contributions - 1.0 / n) ** 2))
+
+def _relative_risk_contributions(w: np.ndarray, cov: np.ndarray) -> np.ndarray:
+    """Each asset's fraction of portfolio variance: ``w_i * (cov @ w)_i / (w' cov w)``."""
+    return w * (cov @ w) / (w @ cov @ w)
+
+
+def _erc_log_barrier_objective(y: np.ndarray, cov: np.ndarray) -> float:
+    """Convex ERC formulation (Spinu 2013; Maillard, Roncalli & Teiletche 2010):
+    ``0.5 * y' cov y - (1/n) * sum(log y)`` over ``y > 0``. Its unique minimizer satisfies
+    ``y_i * (cov @ y)_i = 1/n`` for every i, i.e. equal risk contributions, and
+    ``w = y / sum(y)`` is the long-only ERC portfolio."""
+    return float(0.5 * y @ cov @ y - np.log(y).sum() / len(y))
+
+
+def _erc_log_barrier_gradient(y: np.ndarray, cov: np.ndarray) -> np.ndarray:
+    return cov @ y - 1.0 / (len(y) * y)
 
 
 def _solve_erc_weights(cov: np.ndarray, n: int, month: pd.Timestamp) -> np.ndarray:
-    w0 = np.full(n, 1.0 / n)
-    bounds, constraints = _long_only_sum_to_one_constraints(n)
+    """Long-only equal-risk-contribution weights for covariance `cov`.
+
+    Two robustness choices, both prompted by real monthly data:
+
+    - The covariance is first rescaled to unit average variance. ERC weights are invariant
+      to a positive rescaling of `cov`, but solver tolerances are not: on raw monthly
+      covariances (variances ~1e-4 to 1e-3) an objective built from risk contributions is
+      so small that SLSQP's `ftol` check passes at the 1/N starting point, reporting success
+      without moving.
+    - It solves the strictly convex log-barrier problem rather than least-squares on risk
+      contributions. The least-squares form is non-convex and, with negatively correlated
+      assets, has spurious boundary minima (e.g. a zero weight on bonds) that SLSQP also
+      reports as "successful".
+
+    The result is then checked: if relative risk contributions are not all within
+    `_ERC_RC_TOLERANCE` of 1/n, it raises instead of returning a non-ERC portfolio.
+    """
+    diag = np.diag(cov)
+    scale = float(diag.mean())
+    cov_scaled = cov / scale if np.isfinite(scale) and scale > 0 else cov
+    y0 = 1.0 / np.sqrt(np.diag(cov_scaled))  # inverse-vol start, exact for diagonal cov
     result = minimize(
-        _erc_objective,
-        w0,
-        args=(cov,),
+        _erc_log_barrier_objective,
+        y0,
+        args=(cov_scaled,),
+        jac=_erc_log_barrier_gradient,
         method="SLSQP",
-        bounds=bounds,
-        constraints=constraints,
+        bounds=tuple((1e-12, None) for _ in range(n)),
         options=_SLSQP_OPTIONS,
     )
     if not result.success:
@@ -63,7 +87,15 @@ def _solve_erc_weights(cov: np.ndarray, n: int, month: pd.Timestamp) -> np.ndarr
             f"risk_parity_weights: SLSQP failed to converge for month {month.date()}: "
             f"{result.message}"
         )
-    return np.clip(result.x, 0.0, None)
+    w = np.clip(result.x, 0.0, None)
+    w = w / w.sum()
+    rc_gap = float(np.max(np.abs(_relative_risk_contributions(w, cov_scaled) - 1.0 / n)))
+    if not np.isfinite(rc_gap) or rc_gap > _ERC_RC_TOLERANCE:
+        raise RuntimeError(
+            f"risk_parity_weights: solution for month {month.date()} does not equalize risk "
+            f"contributions (max gap {rc_gap:.2e} from 1/n)"
+        )
+    return w
 
 
 def _gmv_objective(w: np.ndarray, cov: np.ndarray) -> float:

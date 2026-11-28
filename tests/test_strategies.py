@@ -58,6 +58,23 @@ def test_erc_solver_moves_off_one_over_n_on_real_scale_monthly_covariance():
     np.testing.assert_allclose(w, expected, atol=1e-4)
 
 
+def test_erc_solver_avoids_boundary_local_minimum_with_negatively_correlated_bonds():
+    # Monthly-scale covariance with bonds negatively correlated to equity and gold (a real
+    # pattern). A least-squares risk-contribution objective has a spurious boundary minimum
+    # here at w_bonds = 0 (two assets at 1/2 of the risk each); the solver must find the
+    # unique interior ERC portfolio instead.
+    from mavt.strategies import _solve_erc_weights
+
+    vols = np.array([0.0574, 0.0151, 0.0731])
+    corr = np.array([[1.0, -0.244, 0.195], [-0.244, 1.0, -0.207], [0.195, -0.207, 1.0]])
+    cov = corr * np.outer(vols, vols)
+    w = _solve_erc_weights(cov, 3, pd.Timestamp("2015-10-31"))
+    rc = w * (cov @ w) / (w @ cov @ w)
+    assert w.sum() == pytest.approx(1.0)
+    assert (w > 0.05).all()
+    np.testing.assert_allclose(rc, 1.0 / 3.0, atol=1e-4)
+
+
 def test_risk_parity_weights_differ_from_one_over_n_on_realistic_monthly_returns():
     rng = np.random.default_rng(10)
     n = 60
