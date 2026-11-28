@@ -13,6 +13,18 @@
 - **Significance:** Sharpe ratios *and* the Jobson-Korkie-Memmel tests both use excess-of-risk-free returns; labels use a 5% two-sided threshold. The Deflated Sharpe Ratio uses monthly-unit Sharpes and counts only the non-SPX strategies as trials.
 - **Limitations:** ETF history starts in late 2004 (GLD inception), so the sample has no pre-2004 regimes (e.g. no 1970s-style stagflation); results are a single historical path of monthly data, and sub-period tests rest on far fewer observations than the full-period ones.
 
+## Charts
+
+![Cumulative growth of $1](plots/equity_curves.png)
+
+![Drawdowns](plots/drawdowns.png)
+
+![VolTimed exposure over time](plots/voltimed_exposure.png)
+
+![RiskParity exposure over time](plots/risk_parity_exposure.png)
+
+![Annualized Sharpe ratio by sub-period](plots/sharpe_by_period.png)
+
 ## Full-period performance
 
 | Strategy | Annualized Sharpe | Max Drawdown | CVaR (95%, monthly, signed loss) | Avg Monthly Turnover | Avg Monthly Cost |
@@ -85,7 +97,7 @@ Deflated Sharpe Ratio = 1.000 — the probability that this Sharpe is genuinely 
 - **60/40** vs SPX: z = 3.543, p = 0.0004 — statistically distinguishable better than SPX
 - **RiskParity** vs SPX: z = 0.926, p = 0.3542 — not statistically distinguishable from SPX
 - **ShrinkageGMV** vs SPX: z = 1.254, p = 0.2097 — not statistically distinguishable from SPX
-- **VolTimed** vs SPX: z = -0.092, p = 0.9270 — not statistically distinguishable from SPX
+- **VolTimed** vs SPX: z = -0.092, p = 0.9271 — not statistically distinguishable from SPX
 
 
 ### 2020-01 to latest (COVID + rate-hike regime)
