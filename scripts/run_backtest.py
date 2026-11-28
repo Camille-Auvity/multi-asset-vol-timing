@@ -116,7 +116,13 @@ def main(
         full_result = run_backtest(monthly_rets, weights, rf, cost_bps=COST_BPS)
         backtests[name] = full_result.loc[eval_start:]
 
-    report_text = build_report(backtests, rf)
+    report_text = build_report(
+        backtests,
+        rf,
+        universe=tuple(UNIVERSE),
+        cost_bps=COST_BPS,
+        warmup_months=WARMUP_WINDOW,
+    )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(report_text)

@@ -355,3 +355,20 @@ def test_mostly_cash_strategy_with_equal_excess_sharpe_is_not_distinguishable_fr
     full_line = _line_for(report, "VolTimed", "## Statistical significance vs SPX")
     assert "not statistically distinguishable from SPX" in full_line
     assert "better than SPX" not in report
+
+
+def test_report_opens_with_methodology_and_limitations_disclosure():
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
+    rng = np.random.default_rng(3)
+    backtests = {
+        name: pd.DataFrame({"net_return": rng.normal(0.005, 0.03, 24), "turnover": 0.1}, index=idx)
+        for name in ("SPX", "1/N", "VolTimed")
+    }
+    report = build_report(backtests, pd.Series(0.001, index=idx), cost_bps=5.0)
+    assert "## Methodology & limitations" in report
+    # Disclosure comes before any results.
+    assert report.index("## Methodology & limitations") < report.index("## Full-period performance")
+    section = _section_after(report, "## Methodology & limitations").lower()
+    for must_mention in ("spy", "agg", "gld", "no leverage", "5 bps", "36-month",
+                         "excess-of-risk-free", "target_var", "full-sample", "look-ahead"):
+        assert must_mention in section, must_mention

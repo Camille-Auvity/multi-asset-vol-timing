@@ -205,12 +205,53 @@ def _dsr_section(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     )
 
 
-def build_report(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
+def _methodology_section(universe: tuple[str, ...], cost_bps: float, warmup_months: int) -> str:
+    """Short, fixed disclosure of the conventions every number below depends on."""
+    return (
+        f"- **Universe:** {', '.join(universe)} (US equity / US aggregate bonds / gold ETFs), "
+        "monthly rebalancing; cash earns the 13-week T-bill rate (`^IRX`). SPX = 100% SPY.\n"
+        "- **No leverage, no shorting:** every strategy is long-only with total invested "
+        "exposure capped at 100%; any uninvested residual (VolTimed only) sits in cash at "
+        "the risk-free rate.\n"
+        "- **VolTimed:** per-asset sleeves, base weight 1/N each, scaled by "
+        "`target_var / prior-month realized variance` (no look-ahead in the signal), each "
+        "sleeve capped at 2x base, then scaled down if the total exceeds 100%.\n"
+        f"- **Costs:** {cost_bps:g} bps per unit of one-way turnover, charged at every "
+        "monthly rebalance to every strategy (no intra-month drift modelled).\n"
+        f"- **Warm-up:** risk parity and shrinkage-GMV need a {warmup_months}-month trailing "
+        "covariance, so the reported track record starts only after that warm-up, on the "
+        "same dates for every strategy.\n"
+        "- **Significance:** Sharpe ratios *and* the Jobson-Korkie-Memmel tests both use "
+        "excess-of-risk-free returns; labels use a 5% two-sided threshold. The Deflated "
+        "Sharpe Ratio uses monthly-unit Sharpes and counts only the non-SPX strategies as "
+        "trials.\n"
+        "- **target_var convention (disclosed look-ahead):** each sleeve's `target_var` is "
+        "the full-sample variance of that asset's monthly returns (Moreira-Muir "
+        "convention). This is mild look-ahead on one scale constant per asset: it sets the "
+        "average exposure level, not the month-to-month timing signal, which only uses "
+        "past realized variance.\n"
+        "- **Limitations:** ETF history starts in late 2004 (GLD inception), so the sample "
+        "has no pre-2004 regimes (e.g. no 1970s-style stagflation); results are a single "
+        "historical path of monthly data, and sub-period tests rest on far fewer "
+        "observations than the full-period ones.\n"
+    )
+
+
+def build_report(
+    backtests: dict[str, pd.DataFrame],
+    rf: pd.Series,
+    *,
+    universe: tuple[str, ...] = ("SPY", "AGG", "GLD"),
+    cost_bps: float = 5.0,
+    warmup_months: int = 36,
+) -> str:
     """Build the project's markdown report from per-strategy `run_backtest` outputs.
 
     `backtests` maps strategy name (including `"SPX"`) to a DataFrame with `net_return` and
     `turnover` columns, as produced by `mavt.backtest.run_backtest`. `rf` is the risk-free
-    rate series used for Sharpe ratios.
+    rate series used for Sharpe ratios. `universe`, `cost_bps` and `warmup_months` only feed
+    the "Methodology & limitations" disclosure at the top of the report (defaults are the
+    project's settled conventions).
 
     Sections: (a) full-period stats table, (b) per-strategy JKM test vs. SPX with the fixed
     three-way honest-labelling rule, (c) Deflated Sharpe Ratio for the best-Sharpe strategy
@@ -224,6 +265,9 @@ def build_report(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     observations for no statistical benefit.
     """
     sections = ["# Multi-Asset Vol-Timing — Backtest Report\n"]
+
+    sections.append("## Methodology & limitations\n")
+    sections.append(_methodology_section(tuple(universe), cost_bps, warmup_months))
 
     sections.append("## Full-period performance\n")
     sections.append(_stats_table(backtests, rf))
