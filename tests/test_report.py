@@ -395,3 +395,17 @@ def test_methodology_states_the_per_asset_cost_schedule_when_given_a_series():
     # The stats table reports each strategy's average monthly cost (2.5e-5 = 0.25 bps).
     assert "Avg Monthly Cost" in report
     assert re.search(r"^\| VolTimed \|.*\| 0\.25 bps \|$", report, re.M)
+
+
+def test_methodology_discloses_the_turnover_penalty_only_when_active():
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
+    rng = np.random.default_rng(6)
+    backtests = {
+        name: pd.DataFrame({"net_return": rng.normal(0.005, 0.03, 24), "turnover": 0.1}, index=idx)
+        for name in ("SPX", "RiskParity")
+    }
+    rf = pd.Series(0.001, index=idx)
+    on = _section_after(build_report(backtests, rf, turnover_penalty=True), "## Methodology & limitations")
+    off = _section_after(build_report(backtests, rf), "## Methodology & limitations")
+    assert "Turnover penalty" in on and "method 2" in on and "|w_i - w_prev,i|" in on
+    assert "Turnover penalty" not in off

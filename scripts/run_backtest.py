@@ -131,8 +131,14 @@ def run_pipeline(
         "SPX": equal_weight(["SPY"]),
         "1/N": equal_weight(UNIVERSE),
         "60/40": sixty_forty(),
-        "RiskParity": risk_parity_weights(monthly_rets, window=WARMUP_WINDOW),
-        "ShrinkageGMV": shrinkage_gmv_weights(monthly_rets, window=WARMUP_WINDOW),
+        # Turnover-penalized (course ch. 3.8, method 2): each month's optimization pays
+        # ASSET_COST_BPS on its move away from the strategy's own previous-month weights.
+        "RiskParity": risk_parity_weights(
+            monthly_rets, window=WARMUP_WINDOW, cost_bps=ASSET_COST_BPS
+        ),
+        "ShrinkageGMV": shrinkage_gmv_weights(
+            monthly_rets, window=WARMUP_WINDOW, cost_bps=ASSET_COST_BPS
+        ),
         "VolTimed": vol_timed_weights(realized_var, target_var),
     }
 
@@ -160,6 +166,7 @@ def main(
         rf,
         universe=tuple(UNIVERSE),
         cost_bps=ASSET_COST_BPS,
+        turnover_penalty=True,
         warmup_months=WARMUP_WINDOW,
         target_var_min_months=TARGET_VAR_MIN_MONTHS,
     )

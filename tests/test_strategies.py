@@ -166,3 +166,148 @@ def test_rolling_strategies_raise_clearly_on_nan_in_trailing_window(fn):
     rets.iloc[20, 1] = np.nan
     with pytest.raises(ValueError, match=r"NaN monthly returns for \['B'\]"):
         fn(rets, window=36)
+
+
+# ---------------------------------------------------------------------------
+# Transaction-cost-aware turnover penalty (course ch. 3.8, method 2)
+# ---------------------------------------------------------------------------
+
+from mavt.strategies import (  # noqa: E402
+    _solve_erc_weights,
+    _solve_erc_weights_penalized,
+    _solve_gmv_weights,
+    _solve_gmv_weights_penalized,
+)
+
+_MONTH = pd.Timestamp("2015-06-30")
+# Monthly-scale covariance with negatively correlated bonds (as in the ERC tests above).
+_VOLS = np.array([0.0574, 0.0151, 0.0731])
+_CORR = np.array([[1.0, -0.244, 0.195], [-0.244, 1.0, -0.207], [0.195, -0.207, 1.0]])
+_COV = _CORR * np.outer(_VOLS, _VOLS)
+_W_PREV = np.array([0.40, 0.40, 0.20])  # far from both the ERC and the GMV solution
+_TICKERS = ["SPY", "AGG", "GLD"]
+
+
+def _regime_shift_returns(seed: int = 21, n: int = 72) -> pd.DataFrame:
+    """Monthly returns whose vols change halfway, so rolling weights keep drifting."""
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2000-01-31", periods=n, freq="ME")
+    half = n // 2
+    vols_a = np.array([0.045, 0.012, 0.05])
+    vols_b = np.array([0.025, 0.02, 0.03])
+    draws = np.vstack([rng.normal(0, vols_a, (half, 3)), rng.normal(0, vols_b, (n - half, 3))])
+    return pd.DataFrame(draws, index=idx, columns=_TICKERS)
+
+
+@pytest.mark.parametrize(
+    "free_solver, penalized_solver",
+    [(_solve_gmv_weights, _solve_gmv_weights_penalized), (_solve_erc_weights, _solve_erc_weights_penalized)],
+)
+def test_penalized_solution_moves_measurably_less_from_previous_weights(free_solver, penalized_solver):
+    w_free = free_solver(_COV, 3, _MONTH)
+    w_free = w_free / w_free.sum()
+    tc = np.full(3, 10.0 / 1e4)  # 10 bps one-way
+    w_pen = penalized_solver(_COV, 3, _MONTH, _W_PREV, tc)
+    move_free = np.abs(w_free - _W_PREV).sum()
+    move_pen = np.abs(w_pen - _W_PREV).sum()
+    assert move_free > 0.3  # the unpenalized solution wants a large trade
+    assert move_pen < 0.75 * move_free
+    assert w_pen.sum() == pytest.approx(1.0) and (w_pen >= -1e-12).all()
+    # Still a real compromise, not a frozen portfolio: it moves towards the free solution.
+    assert move_pen > 0.0
+    assert np.abs(w_pen - w_free).sum() < np.abs(_W_PREV - w_free).sum()
+
+
+@pytest.mark.parametrize(
+    "free_solver, penalized_solver",
+    [(_solve_gmv_weights, _solve_gmv_weights_penalized), (_solve_erc_weights, _solve_erc_weights_penalized)],
+)
+def test_zero_cost_penalty_recovers_the_unpenalized_solution(free_solver, penalized_solver):
+    # With TC = 0 the reformulated problem must reduce to plain GMV / exact ERC -- this pins
+    # the ERC barrier rescaling (its unpenalized optimum must be the ERC portfolio itself).
+    w_free = free_solver(_COV, 3, _MONTH)
+    w_free = w_free / w_free.sum()
+    w_pen = penalized_solver(_COV, 3, _MONTH, _W_PREV, np.zeros(3))
+    np.testing.assert_allclose(w_pen, w_free, atol=1e-5)
+
+
+@pytest.mark.parametrize("penalized_solver", [_solve_gmv_weights_penalized, _solve_erc_weights_penalized])
+def test_prohibitive_cost_means_no_trade_at_all(penalized_solver):
+    w_pen = penalized_solver(_COV, 3, _MONTH, _W_PREV, np.full(3, 0.10))  # 1000 bps
+    np.testing.assert_allclose(w_pen, _W_PREV, atol=1e-7)
+
+
+def test_penalized_gmv_matches_a_brute_force_grid_minimum():
+    tc = np.array([2.0, 3.0, 5.0]) / 1e4
+    w_pen = _solve_gmv_weights_penalized(_COV, 3, _MONTH, _W_PREV, tc)
+    g = np.arange(0.0, 1.0 + 1e-9, 0.002)
+    a, b = np.meshgrid(g, g)
+    a, b = a.ravel(), b.ravel()
+    keep = a + b <= 1.0 + 1e-12
+    grid = np.stack([a[keep], b[keep], 1.0 - a[keep] - b[keep]], axis=1)
+
+    def f(w):
+        return np.einsum("ij,jk,ik->i", w, _COV, w) + np.abs(w - _W_PREV) @ tc
+
+    assert f(w_pen[None])[0] <= f(grid).min() + 1e-12
+
+
+@pytest.mark.parametrize("fn", [risk_parity_weights, shrinkage_gmv_weights])
+def test_rolling_penalty_cuts_turnover_and_leaves_the_first_month_unpenalized(fn):
+    rets = _regime_shift_returns()
+    rates = pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0})
+    free = fn(rets, window=36)
+    pen = fn(rets, window=36, cost_bps=rates)
+    assert free.index.equals(pen.index)
+    # First valid month: no previous weight exists, so it is the plain solution.
+    np.testing.assert_allclose(pen.iloc[0].values, free.iloc[0].values, atol=1e-10)
+    turnover_free = free.diff().abs().sum(axis=1).iloc[1:].sum()
+    turnover_pen = pen.diff().abs().sum(axis=1).iloc[1:].sum()
+    assert turnover_pen < 0.5 * turnover_free
+    np.testing.assert_allclose(pen.sum(axis=1), 1.0, atol=1e-9)
+    assert (pen >= -1e-12).all().all()
+
+
+def test_rolling_penalty_uses_the_strategys_own_previous_weight(monkeypatch):
+    # w_prev passed at month t must be exactly the weight this function returned at t-1.
+    import mavt.strategies as strategies
+
+    seen = []
+    real = strategies._solve_gmv_weights_penalized
+
+    def spy(cov, n, month, w_prev, tc):
+        seen.append((month, w_prev.copy()))
+        return real(cov, n, month, w_prev, tc)
+
+    monkeypatch.setattr(strategies, "_solve_gmv_weights_penalized", spy)
+    rets = _regime_shift_returns(n=42)
+    out = shrinkage_gmv_weights(rets, window=36, cost_bps=pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0}))
+    assert [m for m, _ in seen] == list(out.index[1:])
+    for (month, w_prev), prev_row in zip(seen, out.iloc[:-1].values):
+        np.testing.assert_allclose(w_prev, prev_row, atol=0)
+
+
+@pytest.mark.parametrize(
+    "fn, solver_name",
+    [(risk_parity_weights, "_solve_erc_weights"), (shrinkage_gmv_weights, "_solve_gmv_weights")],
+)
+def test_cost_bps_none_reproduces_the_unpenalized_rolling_solution_exactly(fn, solver_name):
+    import mavt.strategies as strategies
+    from sklearn.covariance import LedoitWolf
+
+    rets = _regime_shift_returns(n=48)
+    out = fn(rets, window=36, cost_bps=None)
+    pd.testing.assert_frame_equal(out, fn(rets, window=36))
+    solver = getattr(strategies, solver_name)
+    for i in range(36, len(rets)):
+        trailing = rets.iloc[i - 36 : i]
+        cov = trailing.cov().values if fn is risk_parity_weights else LedoitWolf().fit(trailing.values).covariance_
+        w = solver(cov, 3, rets.index[i])
+        np.testing.assert_array_equal(out.iloc[i - 36].values, w / w.sum())
+
+
+@pytest.mark.parametrize("fn", [risk_parity_weights, shrinkage_gmv_weights])
+def test_penalty_requires_a_cost_rate_for_every_ticker(fn):
+    rets = _regime_shift_returns(n=40)
+    with pytest.raises(ValueError, match=r"no cost rate for \['GLD'\]"):
+        fn(rets, window=36, cost_bps=pd.Series({"SPY": 2.0, "AGG": 3.0}))
