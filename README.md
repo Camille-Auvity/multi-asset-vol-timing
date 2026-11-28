@@ -12,16 +12,19 @@ See [`DESIGN.md`](DESIGN.md) for the full spec. The generated results are in
 
 ## Current result (monthly data, 2008-01 to 2026-10, 226 months)
 
-- VolTimed had the highest full-period excess-return Sharpe ratio: 0.87, against 0.67 for
-  SPX. Its max drawdown was -11.8%, against -46.3% for SPX.
+- VolTimed had the highest full-period excess-return Sharpe ratio: 0.91, against 0.67 for
+  SPX. Its max drawdown was -11.4%, against -46.3% for SPX.
 - The Jobson-Korkie-Memmel test finds VolTimed **not statistically distinguishable from
-  SPX** (z = 0.84, p = 0.40) over the full period. It is also not distinguishable in any
+  SPX** (z = 1.01, p = 0.31) over the full period. It is also not distinguishable in any
   of the three sub-periods.
 - None of the other baselines is distinguishable from SPX over the full period either.
 - The only significant labels are for 60/40, and they point in opposite directions in
   different regimes:
   - better than SPX in 2010–19 (p = 0.0004)
   - worse than SPX from 2020 on (p = 0.024)
+- These numbers use a fully walk-forward `target_var` and a start-of-month risk-free rate
+  (see Methodology). Earlier versions used a full-sample `target_var` (VolTimed Sharpe
+  0.87 then).
 - Put plainly: the vol-timed portfolio cut drawdowns sharply. At this sample length, its
   risk-adjusted edge over SPX cannot be told apart from noise.
 
@@ -41,7 +44,10 @@ complete one. It caches them as parquet, and later runs reuse the cache.
 ## Methodology
 
 **Universe.** `SPY` (US equity), `AGG` (US aggregate bonds) and `GLD` (gold). The cash and
-risk-free rate is the 13-week T-bill (`^IRX`). Data is free, from yfinance.
+risk-free rate is the 13-week T-bill (`^IRX`). Data is free, from yfinance. Each month's
+cash return uses the T-bill rate observed at the end of the *previous* month, which is the
+rate a cash investor can actually lock in when the month starts. The first downloaded
+month has no prior rate, so it is dropped.
 
 **Strategies** (all rebalanced monthly, all long-only, none levered):
 
@@ -56,7 +62,10 @@ risk-free rate is the 13-week T-bill (`^IRX`). Data is free, from yfinance.
 
 **VolTimed (per-asset vol-managed sleeves).** Each asset starts at a base weight of 1/3.
 That weight is scaled by `target_var_i / realized_var_i,(t-1)`, where the realized variance
-is the sum of squared daily log returns over the *previous* month, annualized. Both
+is the sum of squared daily log returns over the *previous* month, annualized.
+`target_var_i` for month t is walk-forward: the expanding-window variance of the asset's
+monthly returns from the start of the sample through month t-1, annualized. It never uses
+month t or anything later, and it needs at least 24 past months before it is valid. Both
 variances are in the same annualized units, so the scaling ratio averages about 1. Each
 sleeve is capped at 2x its base weight. If the sleeves add up to more than 100% they are
 scaled down proportionally, and anything below 100% is held in cash at the T-bill rate.
@@ -67,7 +76,9 @@ invested, when it has been calm.
 every strategy. Weights reset to target every month, and drift within the month is not
 modelled.
 
-**Evaluation window.** The rolling baselines need 36 months of trailing data. Each
+**Evaluation window.** The rolling baselines need 36 months of trailing data, and
+VolTimed's `target_var` needs 24 (so VolTimed can trade from 2006-11, the rolling baselines
+from 2007-11). Each
 strategy is backtested over its own full history, and only the results from 2008-01
 onward are reported, on identical dates for every strategy. That way the one-time
 "buy in from all cash" cost of each strategy's first month falls inside the discarded
@@ -101,12 +112,13 @@ tried.
   launched. It contains no pre-2004 regimes, such as the 1970s stagflation or the
   early-1980s rate shock, so all results rest on a single path of under 20 years of reported monthly data. The sub-period tests
   have far fewer observations: the GFC window is only 24 months.
-- **`target_var` uses the full sample (disclosed look-ahead).** Each asset's target
-  variance is the variance of its monthly returns over the whole downloaded sample. This
-  follows Moreira-Muir's convention for the scale constant. It is mild look-ahead on one
-  constant per asset: it sets VolTimed's *average* exposure level, not its month-to-month
-  timing, which only uses past realized variance. A strictly real-time version would use
-  an expanding-window estimate instead.
+- **`target_var` depends on the early sample.** `target_var` is a walk-forward
+  expanding-window estimate, so there is no look-ahead in it. Moreira-Muir instead use a
+  full-sample constant, and an earlier version of this repo did too. The trade-off is that
+  in the first years of the evaluation window the estimate rests on few months: in
+  2008-01 it is based only on 2004-11 to 2007-12, a calm stretch for equities. VolTimed's
+  equity sleeve was therefore small going into the GFC, and its GFC results depend on
+  that.
 - **No leverage.** The original Moreira-Muir strategy levers up past 100% in calm
   periods. This version is capped at fully invested: a calm asset's sleeve can grow up to
   2x its base weight, but total exposure can only fall below 100%, never rise above it. A
