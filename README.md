@@ -25,11 +25,10 @@ See [`DESIGN.md`](DESIGN.md) for the full spec. The generated results are in
 - These numbers use a fully walk-forward `target_var`, a start-of-month risk-free rate,
   per-asset costs, and cost-aware turnover control (see Methodology). Earlier versions used
   a full-sample `target_var` (VolTimed Sharpe 0.87 then). The turnover control
-  cut average monthly turnover from 1.83% to 0.18% (RiskParity) and from 2.95% to 0.25%
-  (ShrinkageGMV), but both Sharpe ratios fell (0.77 to 0.69, 0.66 to 0.61). The costs saved
-  were about 1-2 bps a year, and the slower-moving weights earned less gross return over
-  this sample. VolTimed's turnover barely moved (26.4% to 26.1%), and its Sharpe went from
-  0.91 to 0.92.
+  cut average monthly turnover from 1.83% to 0.99% (RiskParity) and from 2.95% to 1.57%
+  (ShrinkageGMV), with Sharpe ratios almost unchanged (0.768 to 0.765, 0.662 to 0.660).
+  VolTimed's turnover barely moved (26.4% to 26.1%); its lower costs come mostly from the
+  cheaper per-asset rates, and its Sharpe went from 0.91 to 0.92.
 - Put plainly: the vol-timed portfolio cut drawdowns sharply. At this sample length, its
   risk-adjusted edge over SPX cannot be told apart from noise.
 
@@ -91,7 +90,11 @@ scope here. Every strategy pays costs as in (1). On top of that:
 - The two optimized baselines use method 2. Each month's objective adds
   `sum_i TC_i * |w_i - w_prev,i|`, where `TC_i` is the asset's one-way cost (decimal) and
   `w_prev` is the strategy's own weights from the previous month, so it only uses past
-  information. ShrinkageGMV solves `min w'Sw + sum_i TC_i |w_i - w_prev,i|`. RiskParity adds
+  information. Inside the optimizer, `TC_i` is the one-way cost divided by an assumed
+  12-month holding period. The objective weighs one month of risk improvement, while a
+  rebalanced position is held for many months, so the full cost would overweight trading
+  costs: unamortized, the two baselines did not trade at all in 80-90% of months. This only
+  affects the decision to trade. The backtest still charges the full one-way rate. ShrinkageGMV solves `min w'Sw + sum_i TC_i |w_i - w_prev,i|`. RiskParity adds
   the same term to its equal-risk-contribution objective, measured on the final weights
   and in monthly-variance units, so it now trades exact risk-contribution equality against
   turnover. The L1 term is written as `p_i + m_i` with `w_i - w_prev,i = p_i - m_i` and
@@ -157,10 +160,10 @@ tried.
   - Turnover for each strategy's first month is measured from all cash.
   - The cost model is a fixed per-asset rate (2/3/5 bps), with no market impact and no
     ETF fees beyond what is already in adjusted prices.
-  - The turnover penalty is myopic (method 2 above), not the dynamic optimum. In this
-    sample it leaves RiskParity's risk contributions up to about 28 points away from
-    equal (about 11 points in a typical month) and both optimized baselines trade in
-    fewer than a quarter of months.
+  - The turnover penalty is myopic (method 2 above), not the dynamic optimum, and the
+    12-month amortization is an assumption. In this sample it leaves RiskParity's risk
+    contributions about 2 points from equal in a typical month (at most about 7), and the
+    two optimized baselines skip trading in 30-37% of months.
   - The universe is only three assets.
   - There are no borrowing costs, because the strategies never borrow.
 - **Data integrity.** The pipeline stops with an error, rather than continuing silently,
