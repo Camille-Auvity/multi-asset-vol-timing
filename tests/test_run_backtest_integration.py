@@ -119,6 +119,38 @@ def test_monthly_riskfree_uses_the_rate_known_at_the_start_of_each_month():
     assert not rf.isna().any()
 
 
+def test_generate_plots_includes_a_full_period_group_in_the_sharpe_chart(tmp_path, monkeypatch):
+    # The real pipeline must prepend a "Full period" group to SUB_PERIODS before calling
+    # plot_sharpe_by_period -- otherwise the chart silently drops the single most-referenced
+    # number in the report (the full-period Sharpe), even though the function itself supports
+    # a full-period bar when the caller asks for one.
+    captured = {}
+
+    def fake_plot_sharpe_by_period(backtests, rf, sub_periods, out_path):
+        captured["sub_periods"] = sub_periods
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 2000)
+        return out_path
+
+    monkeypatch.setattr(run_backtest_script.data, "fetch_prices", _fake_fetch_prices)
+    monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _fake_fetch_riskfree)
+    monkeypatch.setattr(run_backtest_script, "plot_sharpe_by_period", fake_plot_sharpe_by_period)
+
+    main(
+        data_start="2000-01-01",
+        eval_start="2003-06-01",
+        cache_dir=tmp_path / "cache",
+        out_path=tmp_path / "report.md",
+        plots_dir=tmp_path / "plots",
+    )
+
+    sub_periods = captured["sub_periods"]
+    assert sub_periods[0][0] == "Full period"
+    assert sub_periods[0][1] == "2003-06-01"
+    assert sub_periods[0][2] is None
+    assert sub_periods[1:] == run_backtest_script.SUB_PERIODS
+
+
 def test_main_produces_a_report_file_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setattr(run_backtest_script.data, "fetch_prices", _fake_fetch_prices)
     monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _fake_fetch_riskfree)

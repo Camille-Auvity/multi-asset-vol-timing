@@ -202,7 +202,7 @@ def generate_plots(
             weight_sources["VolTimed"].loc[eval_start:], plots_dir / "voltimed_exposure.png"
         ),
         "sharpe_by_period": plot_sharpe_by_period(
-            backtests, rf, SUB_PERIODS, plots_dir / "sharpe_by_period.png"
+            backtests, rf, [("Full period", eval_start, None), *SUB_PERIODS], plots_dir / "sharpe_by_period.png"
         ),
     }
     if "RiskParity" in weight_sources:
