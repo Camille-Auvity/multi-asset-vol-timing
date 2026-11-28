@@ -10,6 +10,21 @@ Sharpe ratios.
 See [`DESIGN.md`](DESIGN.md) for the full spec. The generated results are in
 [`results/report.md`](results/report.md).
 
+## Current result (monthly data, 2008-01 to 2026-10, 226 months)
+
+- VolTimed had the highest full-period excess-return Sharpe ratio: 0.87, against 0.67 for
+  SPX. Its max drawdown was -11.8%, against -46.3% for SPX.
+- The Jobson-Korkie-Memmel test finds VolTimed **not statistically distinguishable from
+  SPX** (z = 0.84, p = 0.40) over the full period. It is also not distinguishable in any
+  of the three sub-periods.
+- None of the other baselines is distinguishable from SPX over the full period either.
+- The only significant labels are for 60/40, and they point in opposite directions in
+  different regimes:
+  - better than SPX in 2010–19 (p = 0.0004)
+  - worse than SPX from 2020 on (p = 0.024)
+- Put plainly: the vol-timed portfolio cut drawdowns sharply. At this sample length, its
+  risk-adjusted edge over SPX cannot be told apart from noise.
+
 ## How to run
 
 ```bash
