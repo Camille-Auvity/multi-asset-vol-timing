@@ -61,3 +61,40 @@ def test_rolling_strategies_exclude_the_warmup_period_instead_of_emitting_nan():
     assert len(rp) == 4 and len(gmv) == 4
     assert not rp.isna().any().any() and not gmv.isna().any().any()
     assert rp.index[0] == idx[36]
+
+
+class _FakeFailedResult:
+    """Stand-in for a scipy OptimizeResult with success=False."""
+
+    def __init__(self, n):
+        self.success = False
+        self.message = "Iteration limit exceeded"
+        self.x = np.full(n, 1.0 / n)
+
+
+def test_risk_parity_weights_raises_on_slsqp_non_convergence(monkeypatch):
+    idx = pd.date_range("2000-01-31", periods=37, freq="ME")
+    rets = pd.DataFrame(
+        np.random.default_rng(2).normal(0, 0.03, (37, 3)), columns=["A", "B", "C"], index=idx
+    )
+
+    def fake_minimize(*args, **kwargs):
+        return _FakeFailedResult(3)
+
+    monkeypatch.setattr("mavt.strategies.minimize", fake_minimize)
+    with pytest.raises(RuntimeError, match=r"risk_parity_weights.*2003-01-31"):
+        risk_parity_weights(rets, window=36)
+
+
+def test_shrinkage_gmv_weights_raises_on_slsqp_non_convergence(monkeypatch):
+    idx = pd.date_range("2000-01-31", periods=37, freq="ME")
+    rets = pd.DataFrame(
+        np.random.default_rng(3).normal(0, 0.03, (37, 3)), columns=["A", "B", "C"], index=idx
+    )
+
+    def fake_minimize(*args, **kwargs):
+        return _FakeFailedResult(3)
+
+    monkeypatch.setattr("mavt.strategies.minimize", fake_minimize)
+    with pytest.raises(RuntimeError, match=r"shrinkage_gmv_weights.*2003-01-31"):
+        shrinkage_gmv_weights(rets, window=36)

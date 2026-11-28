@@ -37,7 +37,7 @@ def _erc_objective(w: np.ndarray, cov: np.ndarray) -> float:
     return float(np.sum((risk_contributions - target) ** 2))
 
 
-def _solve_erc_weights(cov: np.ndarray, n: int) -> np.ndarray:
+def _solve_erc_weights(cov: np.ndarray, n: int, month: pd.Timestamp) -> np.ndarray:
     w0 = np.full(n, 1.0 / n)
     bounds, constraints = _long_only_sum_to_one_constraints(n)
     result = minimize(
@@ -49,6 +49,11 @@ def _solve_erc_weights(cov: np.ndarray, n: int) -> np.ndarray:
         constraints=constraints,
         options=_SLSQP_OPTIONS,
     )
+    if not result.success:
+        raise RuntimeError(
+            f"risk_parity_weights: SLSQP failed to converge for month {month.date()}: "
+            f"{result.message}"
+        )
     return np.clip(result.x, 0.0, None)
 
 
@@ -56,7 +61,7 @@ def _gmv_objective(w: np.ndarray, cov: np.ndarray) -> float:
     return float(w @ cov @ w)
 
 
-def _solve_gmv_weights(cov: np.ndarray, n: int) -> np.ndarray:
+def _solve_gmv_weights(cov: np.ndarray, n: int, month: pd.Timestamp) -> np.ndarray:
     w0 = np.full(n, 1.0 / n)
     bounds, constraints = _long_only_sum_to_one_constraints(n)
     result = minimize(
@@ -68,6 +73,11 @@ def _solve_gmv_weights(cov: np.ndarray, n: int) -> np.ndarray:
         constraints=constraints,
         options=_SLSQP_OPTIONS,
     )
+    if not result.success:
+        raise RuntimeError(
+            f"shrinkage_gmv_weights: SLSQP failed to converge for month {month.date()}: "
+            f"{result.message}"
+        )
     return np.clip(result.x, 0.0, None)
 
 
@@ -83,11 +93,12 @@ def risk_parity_weights(monthly_rets: pd.DataFrame, window: int = 36) -> pd.Data
     n = len(tickers)
     rows = {}
     for i in range(window, len(monthly_rets)):
+        month = monthly_rets.index[i]
         trailing = monthly_rets.iloc[i - window : i]
         cov = trailing.cov().values
-        w = _solve_erc_weights(cov, n)
+        w = _solve_erc_weights(cov, n, month)
         w = w / w.sum()
-        rows[monthly_rets.index[i]] = w
+        rows[month] = w
     return pd.DataFrame.from_dict(rows, orient="index", columns=tickers)
 
 
@@ -103,9 +114,10 @@ def shrinkage_gmv_weights(monthly_rets: pd.DataFrame, window: int = 36) -> pd.Da
     n = len(tickers)
     rows = {}
     for i in range(window, len(monthly_rets)):
+        month = monthly_rets.index[i]
         trailing = monthly_rets.iloc[i - window : i]
         cov = LedoitWolf().fit(trailing.values).covariance_
-        w = _solve_gmv_weights(cov, n)
+        w = _solve_gmv_weights(cov, n, month)
         w = w / w.sum()
-        rows[monthly_rets.index[i]] = w
+        rows[month] = w
     return pd.DataFrame.from_dict(rows, orient="index", columns=tickers)
