@@ -370,5 +370,8 @@ def test_report_opens_with_methodology_and_limitations_disclosure():
     assert report.index("## Methodology & limitations") < report.index("## Full-period performance")
     section = _section_after(report, "## Methodology & limitations").lower()
     for must_mention in ("spy", "agg", "gld", "no leverage", "5 bps", "36-month",
-                         "excess-of-risk-free", "target_var", "full-sample", "look-ahead"):
+                         "excess-of-risk-free", "target_var", "expanding-window", "month t-1",
+                         "24 past months", "no look-ahead"):
         assert must_mention in section, must_mention
+    # The old full-sample target_var look-ahead disclosure is gone (it is no longer true).
+    assert "full-sample" not in section and "disclosed look-ahead" not in section

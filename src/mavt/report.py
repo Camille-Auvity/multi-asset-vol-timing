@@ -205,7 +205,9 @@ def _dsr_section(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
     )
 
 
-def _methodology_section(universe: tuple[str, ...], cost_bps: float, warmup_months: int) -> str:
+def _methodology_section(
+    universe: tuple[str, ...], cost_bps: float, warmup_months: int, target_var_min_months: int
+) -> str:
     """Short, fixed disclosure of the conventions every number below depends on."""
     return (
         f"- **Universe:** {', '.join(universe)} (US equity / US aggregate bonds / gold ETFs), "
@@ -214,8 +216,14 @@ def _methodology_section(universe: tuple[str, ...], cost_bps: float, warmup_mont
         "exposure capped at 100%; any uninvested residual (VolTimed only) sits in cash at "
         "the risk-free rate.\n"
         "- **VolTimed:** per-asset sleeves, base weight 1/N each, scaled by "
-        "`target_var / prior-month realized variance` (no look-ahead in the signal), each "
-        "sleeve capped at 2x base, then scaled down if the total exceeds 100%.\n"
+        "`target_var / prior-month realized variance`, each sleeve capped at 2x base, then "
+        "scaled down if the total exceeds 100%.\n"
+        "- **target_var convention (walk-forward, no look-ahead):** each sleeve's "
+        "`target_var` for month t is the expanding-window variance of that asset's monthly "
+        "returns through month t-1 only (annualized), so both the scale constant and the "
+        "timing signal use only data available at the start of month t. It needs "
+        f"{target_var_min_months} past months before it is valid, a {target_var_min_months}"
+        "-month warm-up that ends well before the reported track record starts.\n"
         f"- **Costs:** {cost_bps:g} bps per unit of one-way turnover, charged at every "
         "monthly rebalance to every strategy (no intra-month drift modelled).\n"
         f"- **Warm-up:** risk parity and shrinkage-GMV need a {warmup_months}-month trailing "
@@ -225,11 +233,6 @@ def _methodology_section(universe: tuple[str, ...], cost_bps: float, warmup_mont
         "excess-of-risk-free returns; labels use a 5% two-sided threshold. The Deflated "
         "Sharpe Ratio uses monthly-unit Sharpes and counts only the non-SPX strategies as "
         "trials.\n"
-        "- **target_var convention (disclosed look-ahead):** each sleeve's `target_var` is "
-        "the full-sample variance of that asset's monthly returns (Moreira-Muir "
-        "convention). This is mild look-ahead on one scale constant per asset: it sets the "
-        "average exposure level, not the month-to-month timing signal, which only uses "
-        "past realized variance.\n"
         "- **Limitations:** ETF history starts in late 2004 (GLD inception), so the sample "
         "has no pre-2004 regimes (e.g. no 1970s-style stagflation); results are a single "
         "historical path of monthly data, and sub-period tests rest on far fewer "
@@ -244,12 +247,14 @@ def build_report(
     universe: tuple[str, ...] = ("SPY", "AGG", "GLD"),
     cost_bps: float = 5.0,
     warmup_months: int = 36,
+    target_var_min_months: int = 24,
 ) -> str:
     """Build the project's markdown report from per-strategy `run_backtest` outputs.
 
     `backtests` maps strategy name (including `"SPX"`) to a DataFrame with `net_return` and
     `turnover` columns, as produced by `mavt.backtest.run_backtest`. `rf` is the risk-free
-    rate series used for Sharpe ratios. `universe`, `cost_bps` and `warmup_months` only feed
+    rate series used for Sharpe ratios. `universe`, `cost_bps`, `warmup_months` and
+    `target_var_min_months` only feed
     the "Methodology & limitations" disclosure at the top of the report (defaults are the
     project's settled conventions).
 
@@ -267,7 +272,9 @@ def build_report(
     sections = ["# Multi-Asset Vol-Timing — Backtest Report\n"]
 
     sections.append("## Methodology & limitations\n")
-    sections.append(_methodology_section(tuple(universe), cost_bps, warmup_months))
+    sections.append(_methodology_section(
+            tuple(universe), cost_bps, warmup_months, target_var_min_months
+        ))
 
     sections.append("## Full-period performance\n")
     sections.append(_stats_table(backtests, rf))

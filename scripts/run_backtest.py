@@ -14,7 +14,6 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from mavt import data
@@ -40,6 +39,11 @@ UNIVERSE = ["SPY", "AGG", "GLD"]
 # Trailing window for the risk-parity / shrinkage-GMV baselines (Task 4 default).
 WARMUP_WINDOW = 36
 
+# Minimum number of past monthly returns before the walk-forward (expanding-window)
+# `target_var` is considered valid. Smaller than WARMUP_WINDOW because it is a univariate
+# variance, not a full covariance matrix.
+TARGET_VAR_MIN_MONTHS = 24
+
 # One-way transaction cost, in basis points, charged to every strategy (Global Constraints).
 COST_BPS = 5.0
 
@@ -51,25 +55,28 @@ def _today_month_start() -> str:
     return date(today.year, today.month, 1).isoformat()
 
 
-def _target_var(monthly_rets: pd.DataFrame) -> pd.Series:
-    """Annualized full-sample variance of each ticker's monthly *simple* returns (as produced
-    by `monthly_returns`) over the entire downloaded sample: ``var(ddof=1) * 12``.
+def _target_var(monthly_rets: pd.DataFrame) -> pd.DataFrame:
+    """Walk-forward annualized target variance of each ticker's monthly *simple* returns.
+
+    Row `t` of the result is the target variance *for month t's weight*: the expanding-window
+    sample variance (``ddof=1``) of monthly returns through month ``t-1`` only, times 12, and
+    NaN until at least `TARGET_VAR_MIN_MONTHS` past months are available. Concretely,
+    ``monthly_rets.expanding(min_periods=24).var(ddof=1) * 12`` has, at row ``t``, a variance
+    that *includes* row ``t``'s own return; the trailing ``.shift(1)`` moves it down one row
+    so the value used at month ``t`` covers rows ``0..t-1`` only. It is therefore known at the
+    start of month ``t``, the same information set as the prior-month realized variance it is
+    paired with inside `vol_timed_weights` (no look-ahead, not even in the scale constant).
 
     The `* 12` puts `target_var` in the same annualized-variance units as
     `monthly_realized_variance` (sum of squared daily log returns, also `* 12`), so the
     `target_var / realized_var.shift(1)` ratio inside `vol_timed_weights` is unit-free and
     averages ~1 when realized vol tracks its long-run level. Without it every sleeve runs at
     ~1/12 of its intended exposure.
-
-    Using the full sample is the Moreira-Muir convention for the scale constant (a mild,
-    accepted look-ahead on that one constant only; disclosed in the report and README).
     """
-    return pd.Series(
-        {
-            ticker: np.var(monthly_rets[ticker].dropna(), ddof=1) * MONTHS_PER_YEAR
-            for ticker in monthly_rets.columns
-        }
+    expanding_var = (
+        monthly_rets.expanding(min_periods=TARGET_VAR_MIN_MONTHS).var(ddof=1) * MONTHS_PER_YEAR
     )
+    return expanding_var.shift(1)
 
 
 def run_pipeline(
@@ -138,6 +145,7 @@ def main(
         universe=tuple(UNIVERSE),
         cost_bps=COST_BPS,
         warmup_months=WARMUP_WINDOW,
+        target_var_min_months=TARGET_VAR_MIN_MONTHS,
     )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

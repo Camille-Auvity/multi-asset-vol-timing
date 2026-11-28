@@ -59,12 +59,50 @@ def test_target_var_is_in_the_same_annualized_units_as_realized_var():
     realized_var = monthly_realized_variance(daily)
     target_var = _target_var(monthly_returns(daily))
 
-    # Same units: the long-run level of realized variance matches target variance.
-    ratio = realized_var.mean() / target_var
+    # Same units: the long-run level of realized variance matches the (walk-forward) target
+    # variance, both at the end of the sample and on average over the valid months.
+    ratio = realized_var.mean() / target_var.iloc[-1]
     assert ((ratio > 0.8) & (ratio < 1.25)).all(), ratio
+    ratio_avg = realized_var.mean() / target_var.mean()
+    assert ((ratio_avg > 0.8) & (ratio_avg < 1.25)).all(), ratio_avg
 
     exposure = vol_timed_weights(realized_var, target_var).sum(axis=1)
     assert 0.85 < exposure.mean() <= 1.0 + 1e-9, exposure.mean()
+
+
+def test_target_var_is_walk_forward_expanding_variance_through_the_prior_month():
+    from scripts.run_backtest import TARGET_VAR_MIN_MONTHS, _target_var
+
+    idx = pd.date_range("2010-01-31", periods=40, freq="ME")
+    rng = np.random.default_rng(7)
+    rets = pd.DataFrame({"A": rng.normal(0.01, 0.04, 40), "B": rng.normal(0.0, 0.02, 40)}, index=idx)
+    tv = _target_var(rets)
+
+    assert tv.index.equals(rets.index) and tv.columns.equals(rets.columns)
+    # NaN until TARGET_VAR_MIN_MONTHS *past* returns exist: rows 0..24 are NaN, row 24 is the
+    # first valid one and uses rows 0..23 (exactly 24 months), never row 24 itself.
+    assert TARGET_VAR_MIN_MONTHS == 24
+    assert tv.iloc[:TARGET_VAR_MIN_MONTHS].isna().all().all()
+    assert tv.iloc[TARGET_VAR_MIN_MONTHS:].notna().all().all()
+    for t in range(TARGET_VAR_MIN_MONTHS, 40):
+        for col in rets.columns:
+            expected = np.var(rets[col].iloc[:t], ddof=1) * 12
+            assert tv[col].iloc[t] == pytest.approx(expected), (t, col)
+
+
+def test_target_var_at_month_t_ignores_month_t_and_later_returns():
+    from scripts.run_backtest import _target_var
+
+    idx = pd.date_range("2010-01-31", periods=36, freq="ME")
+    rng = np.random.default_rng(8)
+    rets = pd.DataFrame({"A": rng.normal(0.0, 0.03, 36)}, index=idx)
+    t = 30
+    shocked = rets.copy()
+    shocked.iloc[t:] = 0.5  # huge returns from month t onward
+    base, alt = _target_var(rets), _target_var(shocked)
+    # Through month t, nothing changes; month t+1 is the first to see month t's return.
+    pd.testing.assert_series_equal(base["A"].iloc[: t + 1], alt["A"].iloc[: t + 1])
+    assert alt["A"].iloc[t + 1] != pytest.approx(base["A"].iloc[t + 1])
 
 
 def test_main_produces_a_report_file_end_to_end(tmp_path, monkeypatch):
@@ -154,6 +192,18 @@ def test_realistic_vol_timed_exposure_averages_close_to_one(realistic_pipeline):
     # base weight and total exposure near (and never above) 100% -- not ~1/12.
     assert 0.85 < exposure.mean() <= 1.0 + 1e-9, exposure.mean()
     assert exposure.max() <= 1.0 + 1e-9
+
+
+def test_realistic_vol_timed_warm_up_ends_before_eval_start(realistic_pipeline):
+    weights, backtests, _, _ = realistic_pipeline
+    vt = weights["VolTimed"]
+    # target_var needs 24 *past* monthly returns (2005-01..2006-12), so from a 2005-01 start
+    # the first tradeable month is 2007-01 (the one-month realized-var lag is already covered),
+    # a year before 2008-01 and well before the 36-month rolling baselines start.
+    assert vt.index[0] == pd.Timestamp("2007-01-31")
+    assert vt.index[0] < weights["RiskParity"].index[0] <= pd.Timestamp("2008-01-31")
+    assert not vt.isna().any().any()
+    assert backtests["VolTimed"].index.equals(backtests["SPX"].index)
 
 
 def test_realistic_risk_parity_is_not_one_over_n(realistic_pipeline):
