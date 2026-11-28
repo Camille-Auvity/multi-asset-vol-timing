@@ -72,13 +72,16 @@ def _target_var(monthly_rets: pd.DataFrame) -> pd.Series:
     )
 
 
-def main(
+def run_pipeline(
     data_start: str = "2004-11-18",
     eval_start: str = "2008-01-01",
     cache_dir: Path = Path("data/cache"),
-    out_path: Path = Path("results/report.md"),
-) -> Path:
-    """Run all six strategies end-to-end and write the markdown report to `out_path`.
+) -> tuple[dict[str, pd.DataFrame | pd.Series], dict[str, pd.DataFrame], pd.Series]:
+    """Fetch data and run all six strategies; return `(weight_sources, backtests, rf)`.
+
+    `weight_sources` maps strategy name to its weights (static Series or time-varying
+    DataFrame, over each strategy's full history); `backtests` maps strategy name to its
+    `run_backtest` output sliced to `eval_start`; `rf` is the month-end risk-free series.
 
     Each strategy's backtest is run over its own full available history (immediately
     for the always-available strategies, after the warm-up for the rolling baselines),
@@ -88,7 +91,6 @@ def main(
     contaminating the first reported comparison month for every strategy.
     """
     cache_dir = Path(cache_dir)
-    out_path = Path(out_path)
     end = _today_month_start()
 
     prices = data.fetch_prices(UNIVERSE, data_start, end, cache_dir)
@@ -115,6 +117,20 @@ def main(
     for name, weights in weight_sources.items():
         full_result = run_backtest(monthly_rets, weights, rf, cost_bps=COST_BPS)
         backtests[name] = full_result.loc[eval_start:]
+
+    return weight_sources, backtests, rf
+
+
+def main(
+    data_start: str = "2004-11-18",
+    eval_start: str = "2008-01-01",
+    cache_dir: Path = Path("data/cache"),
+    out_path: Path = Path("results/report.md"),
+) -> Path:
+    """Run all six strategies end-to-end (`run_pipeline`) and write the markdown report to
+    `out_path`."""
+    out_path = Path(out_path)
+    _, backtests, rf = run_pipeline(data_start, eval_start, cache_dir)
 
     report_text = build_report(
         backtests,

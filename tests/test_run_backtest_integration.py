@@ -9,6 +9,8 @@ access.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -105,3 +107,96 @@ def test_main_fails_loudly_on_a_price_gap_instead_of_booking_a_silent_zero(tmp_p
             out_path=tmp_path / "report.md",
         )
     assert not (tmp_path / "report.md").exists()
+
+
+# ---------------------------------------------------------------------------
+# Realistic-fixture invariants: different per-asset vols, ~16 years of history spanning
+# all three reported sub-periods, a non-trivial risk-free rate.
+# ---------------------------------------------------------------------------
+
+_REALISTIC_START = "2005-01-01"
+_REALISTIC_END = "2020-12-31"
+# (daily drift, daily vol): equity-like, bond-like, gold-like.
+_REALISTIC_PARAMS = {"SPY": (0.0004, 0.011), "AGG": (0.00012, 0.003), "GLD": (0.0003, 0.012)}
+
+
+def _realistic_fetch_prices(tickers, start, end, cache_dir, fetch_fn=None):
+    idx = pd.date_range(_REALISTIC_START, _REALISTIC_END, freq="B")
+    rng = np.random.default_rng(123)
+    data = {}
+    for ticker in tickers:
+        mu, sigma = _REALISTIC_PARAMS[ticker]
+        data[ticker] = 100.0 * np.exp(np.cumsum(rng.normal(mu, sigma, len(idx))))
+    return pd.DataFrame(data, index=idx)
+
+
+def _realistic_fetch_riskfree(start, end, cache_dir, fetch_fn=None):
+    idx = pd.date_range(_REALISTIC_START, _REALISTIC_END, freq="B")
+    # ~1-4% annualized, already in fetch_riskfree's monthly-decimal convention.
+    annual = 0.025 + 0.015 * np.sin(np.arange(len(idx)) / 600.0)
+    return pd.Series(annual / 12.0, index=idx, name="rf")
+
+
+@pytest.fixture
+def realistic_pipeline(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_backtest_script.data, "fetch_prices", _realistic_fetch_prices)
+    monkeypatch.setattr(run_backtest_script.data, "fetch_riskfree", _realistic_fetch_riskfree)
+    kwargs = dict(data_start=_REALISTIC_START, eval_start="2008-01-01", cache_dir=tmp_path / "cache")
+    weights, backtests, rf = run_backtest_script.run_pipeline(**kwargs)
+    out = main(**kwargs, out_path=tmp_path / "report.md")
+    return weights, backtests, rf, out.read_text()
+
+
+def test_realistic_vol_timed_exposure_averages_close_to_one(realistic_pipeline):
+    weights, backtests, _, _ = realistic_pipeline
+    exposure = weights["VolTimed"].loc["2008-01-01":].sum(axis=1)
+    # Constant-vol assets: realized variance tracks target variance, so sleeves sit near
+    # base weight and total exposure near (and never above) 100% -- not ~1/12.
+    assert 0.85 < exposure.mean() <= 1.0 + 1e-9, exposure.mean()
+    assert exposure.max() <= 1.0 + 1e-9
+
+
+def test_realistic_risk_parity_is_not_one_over_n(realistic_pipeline):
+    weights, _, _, _ = realistic_pipeline
+    rp = weights["RiskParity"].loc["2008-01-01":]
+    assert len(rp) > 100
+    assert (rp.sub(1.0 / 3.0).abs().max(axis=1) > 0.15).all()
+    # Low-vol bonds carry the largest weight under equal risk contribution.
+    assert (rp["AGG"] > rp["SPY"]).all() and (rp["AGG"] > rp["GLD"]).all()
+
+
+def _parse_report_sections(text: str) -> list[tuple[dict[str, float], dict[str, tuple[float, str]]]]:
+    """For the full period and each sub-period: ({strategy: Sharpe}, {strategy: (z, label)})."""
+    table_row = re.compile(r"^\| (?P<name>[^|]+?) \| (?P<sharpe>-?\d+\.\d+) \|", re.M)
+    jkm_line = re.compile(
+        r"^- \*\*(?P<name>[^*]+)\*\* vs SPX: z = (?P<z>-?\d+\.\d+), p = [\d.]+ — (?P<label>.+)$", re.M
+    )
+    full_table = text.split("## Full-period performance", 1)[1].split("## Statistical significance", 1)[0]
+    full_jkm = text.split("## Statistical significance vs SPX", 1)[1].split("## Deflated Sharpe", 1)[0]
+    blocks = [(full_table, full_jkm)]
+    for chunk in text.split("\n### ")[1:]:
+        table_part, jkm_part = chunk.split("**Statistical significance vs SPX", 1)
+        blocks.append((table_part, jkm_part))
+    parsed = []
+    for table_part, jkm_part in blocks:
+        sharpes = {m["name"]: float(m["sharpe"]) for m in table_row.finditer(table_part)}
+        labels = {m["name"]: (float(m["z"]), m["label"]) for m in jkm_line.finditer(jkm_part)}
+        parsed.append((sharpes, labels))
+    return parsed
+
+
+def test_realistic_jkm_labels_agree_in_sign_with_the_sharpe_table(realistic_pipeline):
+    *_, text = realistic_pipeline
+    sections = _parse_report_sections(text)
+    assert len(sections) == 4  # full period + 3 sub-periods
+    for sharpes, labels in sections:
+        assert set(labels) == {"1/N", "60/40", "RiskParity", "ShrinkageGMV", "VolTimed"}
+        spx = sharpes["SPX"]
+        for name, (z, label) in labels.items():
+            diff = sharpes[name] - spx
+            if "better than SPX" in label:
+                assert diff > 0, (name, sharpes[name], spx, label)
+            if "worse than SPX" in label:
+                assert diff < 0, (name, sharpes[name], spx, label)
+            if abs(diff) > 0.005 and z != 0.0:
+                assert np.sign(z) == np.sign(diff), (name, z, diff)
