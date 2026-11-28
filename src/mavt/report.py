@@ -41,6 +41,14 @@ SUB_PERIODS: list[tuple[str, str, str | None]] = [
 # Two-sided significance threshold for the honest-labelling policy.
 _P_THRESHOLD = 0.05
 
+# Below this many paired (same-date) observations between a strategy and SPX, a JKM
+# comparison is not run at all: `jkm_sharpe_diff_test` itself already treats n<2 as
+# degenerate and returns (0.0, 1.0), but silently rendering that as "not statistically
+# distinguishable from SPX" would misleadingly imply a real (if null) comparison was made
+# when in fact there was no data to compare (e.g. a strategy whose warm-up hasn't cleared
+# yet in this sub-period). Matches the same threshold used for the stats table.
+_MIN_JKM_OBS = 2
+
 
 def _label_vs_spx(z: float, p: float) -> str:
     """The fixed three-way honest-labelling rule for a strategy vs. SPX.
@@ -86,7 +94,16 @@ def _stats_table(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
 
 
 def _jkm_section(backtests: dict[str, pd.DataFrame]) -> str:
-    """Per-strategy JKM comparison vs. SPX, each line carrying the exact three-way label."""
+    """Per-strategy JKM comparison vs. SPX, each line carrying the exact three-way label.
+
+    `backtests` may already be sliced to a sub-period, in which case this compares each
+    strategy against SPX *within that slice only* (so a strategy can be labelled
+    differently in different sub-periods — regime-dependent significance, not one
+    blanket full-period verdict repeated everywhere). A strategy with fewer than
+    `_MIN_JKM_OBS` paired observations against SPX in this slice (e.g. its warm-up hasn't
+    cleared yet within this sub-period) gets an explicit "insufficient data" line instead
+    of a spurious (if technically non-crashing) significance verdict.
+    """
     if SPX_KEY not in backtests:
         return "_No `SPX` series present; JKM comparison skipped._\n"
 
@@ -95,7 +112,16 @@ def _jkm_section(backtests: dict[str, pd.DataFrame]) -> str:
     for name, df in backtests.items():
         if name == SPX_KEY:
             continue
-        z, p = jkm_sharpe_diff_test(df["net_return"], spx_net)
+        strat_net = df["net_return"]
+        paired_a, paired_b = strat_net.align(spx_net, join="inner")
+        n_paired = int((paired_a.notna() & paired_b.notna()).sum())
+        if n_paired < _MIN_JKM_OBS:
+            lines.append(
+                f"- **{name}** vs SPX: insufficient data for a JKM comparison in this "
+                f"period (n = {n_paired} paired observations)."
+            )
+            continue
+        z, p = jkm_sharpe_diff_test(strat_net, spx_net)
         label = _label_vs_spx(z, p)
         lines.append(f"- **{name}** vs SPX: z = {z:.3f}, p = {p:.4f} — {label}")
     return "\n".join(lines) + "\n"
@@ -165,8 +191,14 @@ def build_report(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
 
     Sections: (a) full-period stats table, (b) per-strategy JKM test vs. SPX with the fixed
     three-way honest-labelling rule, (c) Deflated Sharpe Ratio for the best-Sharpe strategy
-    across all `len(backtests)` strategies compared, (d) the same stats table repeated for
-    each of the three fixed sub-periods (Global Constraints).
+    across all `len(backtests)` strategies compared, (d) the same stats table *and* a JKM
+    comparison vs. SPX (same three-way rule), repeated for each of the three fixed
+    sub-periods (Global Constraints) — a strategy can be labelled differently in different
+    regimes, per DESIGN.md's goal of stating clearly "whether and when" a strategy beats
+    SPX, not just a single full-period verdict. The Deflated Sharpe Ratio is *not* repeated
+    per sub-period: it corrects for how many strategy variants were tried, which is not a
+    regime-dependent concept, and splitting it per sub-period would only starve it of
+    observations for no statistical benefit.
     """
     sections = ["# Multi-Asset Vol-Timing — Backtest Report\n"]
 
@@ -184,5 +216,7 @@ def build_report(backtests: dict[str, pd.DataFrame], rf: pd.Series) -> str:
         period_backtests = {name: _slice_period(df, start, end) for name, df in backtests.items()}
         sections.append(f"\n### {label}\n")
         sections.append(_stats_table(period_backtests, rf))
+        sections.append(f"\n**Statistical significance vs SPX ({label}):**\n\n")
+        sections.append(_jkm_section(period_backtests))
 
     return "\n".join(sections) + "\n"

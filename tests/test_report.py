@@ -109,6 +109,99 @@ def test_report_fires_all_three_labels_in_the_actual_report_text():
 # ---------------------------------------------------------------------------
 
 
+def _section_after(report: str, heading: str) -> str:
+    """Return the report text between `heading` and the next '##'/'###' heading."""
+    start = report.index(heading)
+    rest = report[start + len(heading):]
+    cut_points = [i for i in (rest.find("\n### "), rest.find("\n## ")) if i != -1]
+    if cut_points:
+        rest = rest[: min(cut_points)]
+    return rest
+
+
+def test_jkm_label_is_computed_per_subperiod_not_repeated_from_full_period():
+    # A single non-SPX strategy ("Regime") whose relationship to SPX genuinely differs by
+    # regime: materially better in the GFC sub-period, identical (not distinguishable) in
+    # the calm-bull sub-period, materially worse in the COVID+ sub-period. If the report
+    # just repeated one blanket full-period label three times, these three sections could
+    # not legitimately show three different labels.
+    rng = np.random.default_rng(21)
+
+    idx_a = pd.date_range("2008-01-31", periods=24, freq="M")  # GFC window
+    idx_b = pd.date_range("2010-01-31", periods=120, freq="M")  # calm-bull window
+    idx_c = pd.date_range("2020-01-31", periods=48, freq="M")  # COVID+ window
+
+    spx_a = pd.Series(rng.normal(0.004, 0.02, 24), index=idx_a)
+    regime_a = pd.Series(rng.normal(0.004 + 0.03, 0.02, 24), index=idx_a)  # better
+
+    spx_b = pd.Series(rng.normal(0.004, 0.02, 120), index=idx_b)
+    regime_b = spx_b.copy()  # identical -> not distinguishable
+
+    spx_c = pd.Series(rng.normal(0.004, 0.02, 48), index=idx_c)
+    regime_c = pd.Series(rng.normal(0.004 - 0.03, 0.02, 48), index=idx_c)  # worse
+
+    spx_net = pd.concat([spx_a, spx_b, spx_c])
+    regime_net = pd.concat([regime_a, regime_b, regime_c])
+
+    def as_df(net):
+        return pd.DataFrame({"net_return": net, "turnover": 0.1}, index=net.index)
+
+    backtests = {"SPX": as_df(spx_net), "Regime": as_df(regime_net)}
+    rf = pd.Series(0.0, index=spx_net.index)
+    report = build_report(backtests, rf)
+
+    gfc_section = _section_after(report, "### 2008-01 to 2009-12 (GFC)")
+    bull_section = _section_after(report, "### 2010-01 to 2019-12 (calm bull)")
+    covid_section = _section_after(report, "### 2020-01 to latest (COVID + rate-hike regime)")
+
+    assert "statistically distinguishable better than SPX" in gfc_section
+    assert "not statistically distinguishable from SPX" in bull_section
+    assert "statistically distinguishable worse than SPX" in covid_section
+
+    # Not just one blanket label copy-pasted three times.
+    labels_seen = {
+        label
+        for label in (
+            "statistically distinguishable better than SPX",
+            "statistically distinguishable worse than SPX",
+            "not statistically distinguishable from SPX",
+        )
+        if label in gfc_section or label in bull_section or label in covid_section
+    }
+    assert len(labels_seen) == 3
+
+
+def test_jkm_subperiod_section_flags_insufficient_data_instead_of_a_spurious_verdict():
+    # "Late" strategy only has history starting in 2015 (e.g. a 36-month-warm-up baseline
+    # whose first valid weights land after the GFC sub-period entirely) -> the GFC
+    # sub-period slice for "Late" is empty. The JKM comparison for that sub-period must say
+    # so explicitly, not silently report "not statistically distinguishable from SPX" as if
+    # a real (if null) comparison had been run.
+    idx_full = pd.date_range("2008-01-31", periods=180, freq="M")
+    idx_late = pd.date_range("2015-01-31", periods=96, freq="M")  # starts well after GFC
+    rng = np.random.default_rng(31)
+
+    spx_net = pd.Series(rng.normal(0.006, 0.03, 180), index=idx_full)
+    late_net = pd.Series(rng.normal(0.006, 0.03, 96), index=idx_late)
+
+    backtests = {
+        "SPX": pd.DataFrame({"net_return": spx_net, "turnover": 0.1}, index=idx_full),
+        "Late": pd.DataFrame({"net_return": late_net, "turnover": 0.1}, index=idx_late),
+    }
+    rf = pd.Series(0.001, index=idx_full)
+    report = build_report(backtests, rf)
+
+    gfc_section = _section_after(report, "### 2008-01 to 2009-12 (GFC)")
+    assert "insufficient data" in gfc_section
+    assert "not statistically distinguishable from SPX" not in gfc_section
+
+    # The later sub-periods, where "Late" does have history, must still get a real verdict.
+    bull_section = _section_after(report, "### 2010-01 to 2019-12 (calm bull)")
+    covid_section = _section_after(report, "### 2020-01 to latest (COVID + rate-hike regime)")
+    assert "insufficient data for a JKM comparison" not in bull_section
+    assert "insufficient data for a JKM comparison" not in covid_section
+
+
 def test_dsr_inputs_use_best_sharpe_strategy_and_correct_n_trials_skew_kurtosis():
     idx = pd.date_range("2000-01-31", periods=48, freq="M")
     rng = np.random.default_rng(7)
