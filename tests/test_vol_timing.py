@@ -132,3 +132,126 @@ def test_nan_target_variance_propagates_as_nan_without_corrupting_other_tickers(
     assert pd.isna(w["A"].iloc[0])
     assert w["B"].iloc[0] == pytest.approx(0.5)
     assert w["C"].iloc[0] == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------------------
+# No-trade band (practical analog of the course's ch. 3.8 method-2 cost penalty)
+# ---------------------------------------------------------------------------
+
+_BAND = 0.02
+
+
+def _inputs_for_targets(targets: dict[str, list[float]]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """realized_var/target_var whose raw capped target weights (base 0.1, cap 1.0, no row
+    scaling while row sums stay <= 1) are exactly `targets`, one output row per list entry.
+    A leading month is added because the first month has no prior realized variance."""
+    n = len(next(iter(targets.values()))) + 1
+    idx = pd.date_range("2020-01-31", periods=n, freq="ME")
+    realized_var = pd.DataFrame({t: [0.04] * n for t in targets}, index=idx)
+    # raw = 0.1 * target_var / 0.04  =>  target_var = raw * 0.4
+    target_var = pd.DataFrame(
+        {t: [np.nan] + [w * 0.4 for w in ws] for t, ws in targets.items()}, index=idx
+    )
+    return realized_var, target_var
+
+
+def _vt(targets, band=_BAND):
+    rv, tv = _inputs_for_targets(targets)
+    return vol_timed_weights(rv, tv, base_weight=0.1, sleeve_cap_mult=10.0, no_trade_band=band)
+
+
+def test_band_holds_the_old_weight_when_the_target_moves_less_than_two_points():
+    w = _vt({"A": [0.30, 0.31]})  # 1pp move
+    assert w["A"].iloc[0] == pytest.approx(0.30)
+    assert w["A"].iloc[1] == pytest.approx(0.30)  # no trade
+    # Without the band the same inputs do move.
+    assert _vt({"A": [0.30, 0.31]}, band=0.0)["A"].iloc[1] == pytest.approx(0.31)
+
+
+def test_band_trades_exactly_to_the_new_target_when_it_moves_more_than_two_points():
+    w = _vt({"A": [0.30, 0.35]})  # 5pp move
+    assert w["A"].iloc[1] == pytest.approx(0.35)
+
+
+def test_band_compares_against_the_weight_actually_held_not_last_months_target():
+    # Small steps accumulate: 0.30 (held) -> 0.31 (hold 0.30) -> 0.315 (still within 2pp
+    # of 0.30, hold) -> 0.325 (2.5pp from the *held* 0.30, trade), although each step is
+    # under 2pp from the previous month's *target*.
+    w = _vt({"A": [0.30, 0.31, 0.315, 0.325]})
+    np.testing.assert_allclose(w["A"].to_numpy(), [0.30, 0.30, 0.30, 0.325])
+
+
+def test_band_is_applied_per_ticker():
+    w = _vt({"A": [0.30, 0.31], "B": [0.30, 0.36]})
+    assert w["A"].iloc[1] == pytest.approx(0.30)  # held
+    assert w["B"].iloc[1] == pytest.approx(0.36)  # traded
+
+
+def test_first_output_month_takes_the_raw_target_directly():
+    rv, tv = _inputs_for_targets({"A": [0.123, 0.5]})
+    banded = vol_timed_weights(rv, tv, base_weight=0.1, sleeve_cap_mult=10.0, no_trade_band=0.5)
+    assert banded["A"].iloc[0] == pytest.approx(0.123)  # nothing held before -> full move
+    assert banded["A"].iloc[1] == pytest.approx(0.123)  # 0.377 < 0.5 band -> hold
+
+
+def test_band_never_breaches_the_total_exposure_cap_when_sleeves_mix_hold_and_trade():
+    # Raw targets sum to 0.99 in both months. Naively, A would be held at 0.40 (1.5pp from
+    # its 0.385 target) while B trades up to 0.38 and C down to 0.225: 1.005 > 100%.
+    targets = {"A": [0.40, 0.385], "B": [0.30, 0.38], "C": [0.29, 0.225]}
+    w = _vt(targets)
+    assert w.sum(axis=1).max() <= 1.0 + 1e-12
+    # The guard trades the over-target held sleeve (A) to its target; B and C trade anyway.
+    np.testing.assert_allclose(w.iloc[1].to_numpy(), [0.385, 0.38, 0.225])
+
+
+def test_band_never_breaches_sleeve_or_total_caps_on_random_paths():
+    rng = np.random.default_rng(31)
+    n = 400
+    idx = pd.date_range("2000-01-31", periods=n, freq="ME")
+    cols = ["A", "B", "C"]
+    # Wide variance swings so both the 2x sleeve cap and the 100% row scaling often bind.
+    realized_var = pd.DataFrame(np.exp(rng.normal(np.log(0.03), 0.6, (n, 3))), index=idx, columns=cols)
+    target_var = pd.DataFrame(0.03, index=idx, columns=cols)
+    banded = vol_timed_weights(realized_var, target_var, no_trade_band=_BAND)
+    raw = vol_timed_weights(realized_var, target_var)
+    assert banded.index.equals(raw.index)
+    assert (banded <= (1 / 3) * 2.0 + 1e-12).all().all()
+    assert (banded >= 0).all().all()
+    assert (banded.sum(axis=1) <= 1.0 + 1e-12).all()
+    # Every held value is either this month's target or the previous month's held value.
+    prev = banded.shift(1)
+    is_target = np.isclose(banded, raw, rtol=0, atol=1e-15)
+    is_held = np.isclose(banded, prev, rtol=0, atol=1e-15)
+    assert (is_target | is_held).all()
+    # And the band actually suppresses trading.
+    assert banded.diff().abs().sum().sum() < raw.diff().abs().sum().sum()
+
+
+def test_band_transition_out_of_nan_trades_to_the_new_target():
+    # pandas/numpy: abs(x - NaN) < band is False, so a NaN prior never "holds".
+    assert not (pd.Series([0.3]) - pd.Series([np.nan])).abs().lt(_BAND).iloc[0]
+    # B is undefined (NaN target) in the first output month, then valid.
+    w = _vt({"A": [0.30, 0.30, 0.30], "B": [np.nan, 0.30, 0.305]})
+    assert pd.isna(w["B"].iloc[0])
+    assert w["B"].iloc[1] == pytest.approx(0.30)  # trades out of NaN
+    assert w["B"].iloc[2] == pytest.approx(0.30)  # then the band applies normally
+    # A ticker that goes NaN mid-sample stays NaN (as without the band), and re-entering
+    # trades to its new target instead of snapping back to the pre-gap weight.
+    w = _vt({"A": [0.30, np.nan, 0.305]})
+    assert w["A"].iloc[0] == pytest.approx(0.30)
+    assert pd.isna(w["A"].iloc[1])
+    assert w["A"].iloc[2] == pytest.approx(0.305)
+
+
+def test_zero_band_is_the_unbanded_function():
+    rng = np.random.default_rng(32)
+    idx = pd.date_range("2000-01-31", periods=60, freq="ME")
+    rv = pd.DataFrame(np.exp(rng.normal(np.log(0.03), 0.5, (60, 3))), index=idx, columns=list("ABC"))
+    tv = pd.DataFrame(0.03, index=idx, columns=list("ABC"))
+    pd.testing.assert_frame_equal(vol_timed_weights(rv, tv, no_trade_band=0.0), vol_timed_weights(rv, tv))
+
+
+def test_negative_band_is_rejected():
+    rv, tv = _inputs_for_targets({"A": [0.3]})
+    with pytest.raises(ValueError, match="no_trade_band"):
+        vol_timed_weights(rv, tv, no_trade_band=-0.01)

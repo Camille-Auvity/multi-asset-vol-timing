@@ -233,7 +233,7 @@ def _costs_line(cost_bps: float | pd.Series) -> str:
     )
 
 
-def _turnover_control_lines(turnover_penalty: bool) -> str:
+def _turnover_control_lines(turnover_penalty: bool, no_trade_band: float | None) -> str:
     lines = ""
     if turnover_penalty:
         lines += (
@@ -250,6 +250,16 @@ def _turnover_control_lines(turnover_penalty: bool) -> str:
             "benefit against a one-off cost), which the course flags as theoretically "
             "incorrect but practical.\n"
         )
+    if no_trade_band:
+        lines += (
+            f"- **No-trade band (VolTimed):** VolTimed's weights are closed-form, so there is "
+            f"no objective to penalize; as a practical analog, a sleeve keeps last month's "
+            f"weight unless its new target differs from it by at least "
+            f"{no_trade_band * 100:g} percentage points, in which case it trades to the "
+            "target exactly. If holding some sleeves while others trade would push total "
+            "exposure past 100%, the held sleeves above their target are traded to it, so "
+            "the no-leverage cap always holds.\n"
+        )
     return lines
 
 
@@ -259,6 +269,7 @@ def _methodology_section(
     warmup_months: int,
     target_var_min_months: int,
     turnover_penalty: bool = False,
+    no_trade_band: float | None = None,
 ) -> str:
     """Short, fixed disclosure of the conventions every number below depends on."""
     return (
@@ -279,7 +290,7 @@ def _methodology_section(
         f"{target_var_min_months} past months before it is valid, a {target_var_min_months}"
         "-month warm-up that ends well before the reported track record starts.\n"
         + _costs_line(cost_bps)
-        + _turnover_control_lines(turnover_penalty)
+        + _turnover_control_lines(turnover_penalty, no_trade_band)
         + f"- **Warm-up:** risk parity and shrinkage-GMV need a {warmup_months}-month trailing "
         "covariance, so the reported track record starts only after that warm-up, on the "
         "same dates for every strategy.\n"
@@ -301,6 +312,7 @@ def build_report(
     universe: tuple[str, ...] = ("SPY", "AGG", "GLD"),
     cost_bps: float | pd.Series = 5.0,
     turnover_penalty: bool = False,
+    no_trade_band: float | None = None,
     warmup_months: int = 36,
     target_var_min_months: int = 24,
 ) -> str:
@@ -331,6 +343,7 @@ def build_report(
         _methodology_section(
             tuple(universe), cost_bps, warmup_months, target_var_min_months,
             turnover_penalty=turnover_penalty,
+            no_trade_band=no_trade_band,
         )
     )
 

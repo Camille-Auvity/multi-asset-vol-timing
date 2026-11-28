@@ -49,6 +49,11 @@ TARGET_VAR_MIN_MONTHS = 24
 # a little dearer, the gold ETF dearest. The cash leg is free.
 ASSET_COST_BPS = pd.Series({"SPY": 2.0, "AGG": 3.0, "GLD": 5.0})
 
+# VolTimed no-trade band, in weight units (2 percentage points): a sleeve keeps last month's
+# weight unless its new target is at least this far away. VolTimed is closed-form, not an
+# optimizer, so this stands in for the cost penalty applied to the two optimized baselines.
+NO_TRADE_BAND = 0.02
+
 
 def _today_month_start() -> str:
     """The first day of the current calendar month, used as the fetch end date so the
@@ -139,7 +144,7 @@ def run_pipeline(
         "ShrinkageGMV": shrinkage_gmv_weights(
             monthly_rets, window=WARMUP_WINDOW, cost_bps=ASSET_COST_BPS
         ),
-        "VolTimed": vol_timed_weights(realized_var, target_var),
+        "VolTimed": vol_timed_weights(realized_var, target_var, no_trade_band=NO_TRADE_BAND),
     }
 
     backtests = {}
@@ -167,6 +172,7 @@ def main(
         universe=tuple(UNIVERSE),
         cost_bps=ASSET_COST_BPS,
         turnover_penalty=True,
+        no_trade_band=NO_TRADE_BAND,
         warmup_months=WARMUP_WINDOW,
         target_var_min_months=TARGET_VAR_MIN_MONTHS,
     )

@@ -409,3 +409,17 @@ def test_methodology_discloses_the_turnover_penalty_only_when_active():
     off = _section_after(build_report(backtests, rf), "## Methodology & limitations")
     assert "Turnover penalty" in on and "method 2" in on and "|w_i - w_prev,i|" in on
     assert "Turnover penalty" not in off
+
+
+def test_methodology_discloses_the_no_trade_band_only_when_active():
+    idx = pd.date_range("2008-01-31", periods=24, freq="ME")
+    rng = np.random.default_rng(7)
+    backtests = {
+        name: pd.DataFrame({"net_return": rng.normal(0.005, 0.03, 24), "turnover": 0.1}, index=idx)
+        for name in ("SPX", "VolTimed")
+    }
+    rf = pd.Series(0.001, index=idx)
+    on = _section_after(build_report(backtests, rf, no_trade_band=0.02), "## Methodology & limitations")
+    off = _section_after(build_report(backtests, rf), "## Methodology & limitations")
+    assert "No-trade band (VolTimed)" in on and "2 percentage points" in on
+    assert "No-trade band" not in off
