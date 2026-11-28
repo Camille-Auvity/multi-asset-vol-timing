@@ -9,8 +9,12 @@ MONTHS_PER_YEAR = 12
 
 
 def daily_log_returns(prices: pd.DataFrame) -> pd.DataFrame:
-    """Return daily log returns, forward-filling interior gaps so a move across a gap is kept."""
-    return np.log(prices.ffill()).diff()
+    """Return daily log returns, forward-filling interior gaps so a move across a gap is kept.
+
+    Trailing gaps (after a column's last real price) stay NaN rather than being filled.
+    """
+    filled = prices.ffill().where(prices.bfill().notna())
+    return np.log(filled).diff()
 
 
 def monthly_returns(daily_rets: pd.DataFrame) -> pd.DataFrame:

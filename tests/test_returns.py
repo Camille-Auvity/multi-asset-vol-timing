@@ -45,3 +45,16 @@ def test_ticker_missing_whole_month_is_nan_not_zero():
     assert pd.isna(monthly.loc["2020-01-31", "B"])
     assert pd.isna(var.loc["2020-01-31", "B"])
     assert not pd.isna(monthly.loc["2020-02-29", "B"])
+
+
+def test_trailing_gap_stays_nan_not_zero():
+    jan = pd.date_range("2020-01-01", "2020-01-03", freq="D")
+    feb = pd.date_range("2020-02-01", "2020-02-03", freq="D")
+    idx = jan.append(feb)
+    prices = pd.DataFrame({"A": [100.0, 101.0, 102.0] + [float("nan")] * 3}, index=idx)
+    daily = daily_log_returns(prices)
+    monthly = monthly_returns(daily)
+    var = monthly_realized_variance(daily)
+    assert monthly.loc["2020-01-31", "A"] == pytest.approx(102.0 / 100.0 - 1.0, rel=1e-6)
+    assert pd.isna(monthly.loc["2020-02-29", "A"])
+    assert pd.isna(var.loc["2020-02-29", "A"])
